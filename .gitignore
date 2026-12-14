@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build & release outputs
+dist/
+release/
+*.tsbuildinfo
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local secrets & signing certificates
+.env
+.env.local
+*.pfx
+*.p12
+*.cer
+*.key
