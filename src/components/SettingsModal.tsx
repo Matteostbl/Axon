@@ -421,7 +421,7 @@ export function SettingsModal({
 
               <div className="flex items-center gap-2 px-2 text-[11px] font-medium text-white/40">
                 <KomaLogo size={16} />
-                <span>AXON • v{updaterState?.currentVersion || '1.0.2'}</span>
+                <span>AXON • v{updaterState?.currentVersion || '1.0.3'}</span>
               </div>
             </aside>
 
@@ -1385,7 +1385,7 @@ export function SettingsModal({
                               {t.updatesTitle}
                             </span>
                             <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/75">
-                              v{updaterState?.currentVersion || '1.0.2'}
+                              v{updaterState?.currentVersion || '1.0.3'}
                             </span>
                             {updaterState && (
                               <span

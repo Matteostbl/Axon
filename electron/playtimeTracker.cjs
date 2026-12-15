@@ -397,14 +397,14 @@ class PlaytimeTracker {
 
     if (confirmed.length > 1) {
       const names = confirmed.map((s) => s.title).join(', ');
-      this.onTrayHint(`AXON — ${confirmed.length} jeux en cours : ${names}`);
+      this.onTrayHint(`AXON · ${confirmed.length} jeux en cours : ${names}`);
     } else if (confirmed.length === 1) {
       const s = confirmed[0];
-      this.onTrayHint(`AXON — En jeu : ${s.title} (${formatElapsedShort(s.elapsedSeconds)})`);
+      this.onTrayHint(`AXON · En jeu : ${s.title} (${formatElapsedShort(s.elapsedSeconds)})`);
     } else if (pending.length > 0) {
-      this.onTrayHint(`AXON — Lancement : ${pending[0].title}…`);
+      this.onTrayHint(`AXON · Lancement : ${pending[0].title}…`);
     } else {
-      this.onTrayHint('AXON — Game Launcher (Bouton Xbox actif)');
+      this.onTrayHint('AXON');
     }
   }
 

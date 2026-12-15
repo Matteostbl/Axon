@@ -330,7 +330,7 @@ function createNativeAxonShortcut(targetLnkPath) {
   const ok = shell.writeShortcutLink(targetLnkPath, 'replace', {
     target: targetExe,
     cwd: path.dirname(targetExe),
-    description: 'AXON — Universal PC Game Launcher',
+    description: 'AXON',
     icon: iconPath,
     iconIndex: 0,
     appUserModelId: 'app.axon.launcher',
@@ -342,7 +342,7 @@ function setupTray() {
   if (tray) return;
   try {
     tray = new Tray(createTrayIcon());
-    tray.setToolTip('AXON — Game Launcher (Bouton Xbox actif)');
+    tray.setToolTip('AXON');
     const menu = Menu.buildFromTemplate([
       {
         label: 'Ouvrir AXON',

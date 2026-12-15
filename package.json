@@ -1,14 +1,14 @@
 {
   "name": "axon",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT",
   "homepage": "https://github.com/Matteostbl/Axon",
   "repository": {
     "type": "git",
     "url": "https://github.com/Matteostbl/Axon.git"
   },
-  "description": "AXON — Universal PC Game Launcher (Desktop & 10-foot TV)",
+  "description": "AXON",
   "author": "AXON",
   "type": "module",
   "main": "electron/main.cjs",
