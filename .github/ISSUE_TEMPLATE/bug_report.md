@@ -15,5 +15,5 @@ assignees: ''
 3. 
 
 ### Informations système (anonymes)
-- **AXON** : v1.0.1
+- **AXON** : v1.0.2
 - **Windows** : 

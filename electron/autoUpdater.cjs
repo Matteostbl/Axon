@@ -215,7 +215,7 @@ class KomaAutoUpdater {
     try {
       this.onBeforeInstall();
       setImmediate(() => {
-        this.updater.quitAndInstall(false, true);
+        this.updater.quitAndInstall(true, true);
       });
       return true;
     } catch {

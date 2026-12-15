@@ -1592,8 +1592,6 @@ export function App() {
                 onSelectGame={handleSelectGame}
                 onContextMenuGame={handleContextMenuGame}
                 onOpenAddModal={() => setAddModalOpen(true)}
-                onOpenFeedback={(subTab) => openSettingsAt('feedback', subTab)}
-                language={settings.language}
               />
 
               {/* Resizable Vertical Sidebar Divider Handle */}

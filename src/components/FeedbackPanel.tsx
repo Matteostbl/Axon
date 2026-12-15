@@ -106,7 +106,7 @@ export function FeedbackPanel({
   const repoSlug = diagnostics?.repoSlug || DEFAULT_REPO;
 
   const anonymousSummary = useMemo(() => {
-    const ver = diagnostics?.appVersion || '1.0.1';
+    const ver = diagnostics?.appVersion || '1.0.2';
     const osLabel =
       diagnostics?.platform === 'win32'
         ? `Windows (${diagnostics.arch}, ${diagnostics.osRelease})`
@@ -129,7 +129,7 @@ export function FeedbackPanel({
       parts.push(
         '',
         `### ${isFr ? 'Informations système (anonymes)' : 'System information (anonymous)'}`,
-        `- **AXON** : v${diagnostics?.appVersion || '1.0.1'}`,
+        `- **AXON** : v${diagnostics?.appVersion || '1.0.2'}`,
         `- **OS** : ${diagnostics?.platform === 'win32' ? `Windows ${diagnostics.osRelease} (${diagnostics.arch})` : diagnostics?.platform || 'Windows'}`,
         `- **Mode actif** : ${currentMode === 'tv' ? 'Console TV' : 'Desktop'}`,
         `- **Bibliothèque** : ${gamesCount} jeux détectés`
@@ -185,7 +185,7 @@ export function FeedbackPanel({
       ideaDetails.trim() || (isFr ? '_Décris ton besoin ou ton idée…_' : '_Describe your idea…_'),
       '',
       `---`,
-      `_${isFr ? 'Proposé depuis' : 'Submitted from'} AXON v${diagnostics?.appVersion || '1.0.1'}_`,
+      `_${isFr ? 'Proposé depuis' : 'Submitted from'} AXON v${diagnostics?.appVersion || '1.0.2'}_`,
     ].join('\n');
     const url = `https://github.com/${repoSlug}/issues/new?labels=enhancement&title=${encodeURIComponent(
       title
