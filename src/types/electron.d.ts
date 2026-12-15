@@ -305,6 +305,29 @@ export interface GlobalGameSearchItem {
   platforms: string[];
 }
 
+export interface CommunityFeatureItem {
+  id: number;
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  author: string;
+  votes: number;
+  comments: number;
+  status: 'open' | 'planned' | 'in-progress';
+  labels: string[];
+  createdAt: string;
+}
+
+export interface AppDiagnosticsInfo {
+  appVersion: string;
+  electronVersion: string;
+  platform: string;
+  arch: string;
+  osRelease: string;
+  repoSlug: string;
+}
+
 export interface LibraryCachePayload {
   savedAt: string;
   games: Game[];
@@ -439,6 +462,14 @@ export interface KomaNativeWindowBridge {
   searchGlobalGames?: (query: string) => Promise<GlobalGameSearchItem[]>;
   getGlobalGameCover?: (slug: string) => Promise<string>;
   openExternal: (url: string) => Promise<boolean>;
+  getDiagnostics?: () => Promise<AppDiagnosticsInfo>;
+  listFeatureRequests?: (opts?: { force?: boolean }) => Promise<{
+    ok: boolean;
+    repoSlug: string;
+    items: CommunityFeatureItem[];
+    cached?: boolean;
+    error?: string;
+  }>;
   openFolder: (folderPath: string) => Promise<boolean>;
   pickExecutable: (opts?: { defaultPath?: string }) => Promise<{
     ok: boolean;

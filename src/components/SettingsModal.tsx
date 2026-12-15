@@ -24,10 +24,16 @@ import {
   openKomaDataDirectory,
 } from '../services/scannerService';
 import { DownloadIcon, FolderIcon, RefreshIcon, WinCloseIcon } from './Icons';
+import { FeedbackPanel, type FeedbackSubTab } from './FeedbackPanel';
 import { KomaLogo } from './KomaLogo';
+
+export type SettingsTab = 'profile' | 'library' | 'app' | 'integrations' | 'feedback';
 
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
+  initialFeedbackSubTab?: FeedbackSubTab;
+  currentMode?: 'desktop' | 'tv';
   t: TranslationDict;
   settings: AppSettings;
   games: Game[];
@@ -49,8 +55,6 @@ interface SettingsModalProps {
   onShowToast: (msg: string) => void;
   onClose: () => void;
 }
-
-type SettingsTab = 'profile' | 'library' | 'app' | 'integrations';
 
 function ToggleSwitch({
   checked,
@@ -81,6 +85,9 @@ function ToggleSwitch({
 
 export function SettingsModal({
   open,
+  initialTab = 'profile',
+  initialFeedbackSubTab = 'features',
+  currentMode = 'desktop',
   t,
   settings,
   games,
@@ -99,7 +106,7 @@ export function SettingsModal({
   onShowToast,
   onClose,
 }: SettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [customHoursInput, setCustomHoursInput] = useState('');
   const [storageStats, setStorageStats] = useState<KomaStorageStats | null>(null);
@@ -120,6 +127,12 @@ export function SettingsModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isFr = settings.language === 'fr';
+
+  useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open || activeTab !== 'app') return;
@@ -272,6 +285,7 @@ export function SettingsModal({
     { id: 'library', label: t.settingsLibraryTab },
     { id: 'app', label: t.settingsAppTab },
     { id: 'integrations', label: isFr ? 'Intégrations' : 'Integrations' },
+    { id: 'feedback', label: isFr ? 'Retours & idées' : 'Feedback & ideas' },
   ];
 
   const headerTitle =
@@ -281,9 +295,13 @@ export function SettingsModal({
         ? t.settingsLibraryTab
         : activeTab === 'app'
           ? t.settingsAppTab
-          : isFr
-            ? 'Intégrations'
-            : 'Integrations';
+          : activeTab === 'integrations'
+            ? isFr
+              ? 'Intégrations'
+              : 'Integrations'
+            : isFr
+              ? 'Retours & idées'
+              : 'Feedback & ideas';
 
   const headerSub =
     activeTab === 'profile'
@@ -292,9 +310,13 @@ export function SettingsModal({
         ? t.settingsLibrarySub
         : activeTab === 'app'
           ? t.settingsAppSub
-          : isFr
-            ? 'Connecte ton compte Steam et SteamGridDB pour les succès, le temps de jeu et les artworks HD.'
-            : 'Connect Steam and SteamGridDB for achievements, playtime sync, and HD artworks.';
+          : activeTab === 'integrations'
+            ? isFr
+              ? 'Connecte ton compte Steam et SteamGridDB pour les succès, le temps de jeu et les artworks HD.'
+              : 'Connect Steam and SteamGridDB for achievements, playtime sync, and HD artworks.'
+            : isFr
+              ? 'Découvre les fonctionnalités demandées par la communauté, propose une idée ou signale un bug.'
+              : 'Browse community feature requests, suggest new ideas, or report an issue.';
 
   return (
     <AnimatePresence>
@@ -399,7 +421,7 @@ export function SettingsModal({
 
               <div className="flex items-center gap-2 px-2 text-[11px] font-medium text-white/40">
                 <KomaLogo size={16} />
-                <span>AXON • v{updaterState?.currentVersion || '1.0.0'}</span>
+                <span>AXON • v{updaterState?.currentVersion || '1.0.1'}</span>
               </div>
             </aside>
 
@@ -1363,7 +1385,7 @@ export function SettingsModal({
                               {t.updatesTitle}
                             </span>
                             <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/75">
-                              v{updaterState?.currentVersion || '1.0.0'}
+                              v{updaterState?.currentVersion || '1.0.1'}
                             </span>
                             {updaterState && (
                               <span
@@ -1761,6 +1783,17 @@ export function SettingsModal({
                       />
                     </div>
                   </div>
+                )}
+
+                {/* ======================== TAB 5: FEEDBACK & IDEAS ======================== */}
+                {activeTab === 'feedback' && (
+                  <FeedbackPanel
+                    language={settings.language}
+                    initialSubTab={initialFeedbackSubTab}
+                    gamesCount={games.length}
+                    currentMode={currentMode}
+                    onShowToast={onShowToast}
+                  />
                 )}
               </div>
             </div>

@@ -10,10 +10,12 @@ import {
 import type { TranslationDict } from '../i18n/translations';
 import { prefetchGameDetailMedia } from '../services/imagePreload';
 import {
+  BugIcon,
   ChevronIcon,
   ClockIcon,
   EyeOffIcon,
   FilterIcon,
+  LightbulbIcon,
   PlayCircleIcon,
   PlusIcon,
   RefreshIcon,
@@ -48,6 +50,8 @@ interface SidebarProps {
   onSelectGame: (game: Game) => void;
   onContextMenuGame: (e: React.MouseEvent, game: Game) => void;
   onOpenAddModal: () => void;
+  onOpenFeedback?: (subTab: 'features' | 'bug') => void;
+  language?: 'fr' | 'en';
 }
 
 function MiniGameIcon({ game }: { game: Game }) {
@@ -132,6 +136,8 @@ export function Sidebar({
   onSelectGame,
   onContextMenuGame,
   onOpenAddModal,
+  onOpenFeedback,
+  language = 'fr',
 }: SidebarProps) {
   const [scopeOpen, setScopeOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -684,15 +690,38 @@ export function Sidebar({
         )}
       </nav>
 
-      {/* Bottom Pinned Action: + Ajouter un jeu */}
-      <button
-        type="button"
-        onClick={onOpenAddModal}
-        className="mt-[18px] flex h-[46px] w-full shrink-0 cursor-pointer items-center justify-center gap-[6px] rounded-[16px] bg-white/[0.05] text-[14px] font-medium text-white/95 transition hover:bg-white/[0.09]"
-      >
-        <PlusIcon size={16} />
-        <span>{t.addGame}</span>
-      </button>
+      {/* Bottom Pinned Actions: + Ajouter un jeu + Quick Feedback / Feature Ideas */}
+      <div className="mt-[16px] flex shrink-0 flex-col gap-2">
+        <button
+          type="button"
+          onClick={onOpenAddModal}
+          className="flex h-[44px] w-full cursor-pointer items-center justify-center gap-[6px] rounded-[16px] bg-white/[0.05] text-[14px] font-medium text-white/95 transition hover:bg-white/[0.09]"
+        >
+          <PlusIcon size={16} />
+          <span>{t.addGame}</span>
+        </button>
+
+        {onOpenFeedback && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenFeedback('features')}
+              className="flex h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-[12px] bg-white/[0.03] px-2.5 text-[12px] font-medium text-white/55 transition hover:bg-white/[0.07] hover:text-white/90"
+            >
+              <LightbulbIcon size={13} />
+              <span className="truncate">{language === 'fr' ? 'Idées' : 'Ideas'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenFeedback('bug')}
+              className="flex h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-[12px] bg-white/[0.03] px-2.5 text-[12px] font-medium text-white/55 transition hover:bg-white/[0.07] hover:text-white/90"
+            >
+              <BugIcon size={13} />
+              <span className="truncate">{language === 'fr' ? 'Signaler un bug' : 'Report bug'}</span>
+            </button>
+          </div>
+        )}
+      </div>
     </aside>
   );
 }

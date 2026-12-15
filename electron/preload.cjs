@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('komaWindow', {
   searchGlobalGames: (query) => ipcRenderer.invoke('koma:search-global-games', query),
   getGlobalGameCover: (slug) => ipcRenderer.invoke('koma:global-game-cover', slug),
   openExternal: (url) => ipcRenderer.invoke('koma:open-external', url),
+  getDiagnostics: () => ipcRenderer.invoke('koma:get-diagnostics'),
+  listFeatureRequests: (opts) => ipcRenderer.invoke('koma:feedback-list-features', opts),
   openFolder: (folderPath) => ipcRenderer.invoke('koma:open-folder', folderPath),
   pickExecutable: (opts) => ipcRenderer.invoke('koma:pick-executable', opts),
   pickArtwork: (payload) => ipcRenderer.invoke('koma:pick-artwork', payload),

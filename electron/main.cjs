@@ -11,6 +11,7 @@ const {
   session,
   shell,
 } = require('electron');
+const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -1226,6 +1227,102 @@ secureHandle('koma:download-artwork-url', async (_event, payload) => {
     payload?.slot || 'art'
   );
   return { ok: Boolean(url), url };
+});
+
+let featuresCache = { fetchedAt: 0, items: [], repoSlug: 'Matteostbl/Axon' };
+
+function getFeedbackRepoSlug() {
+  try {
+    const pkgPath = path.join(__dirname, '..', 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const pub = Array.isArray(pkg?.build?.publish) ? pkg.build.publish[0] : pkg?.build?.publish;
+    if (pub?.owner && pub?.repo) return `${pub.owner}/${pub.repo}`;
+  } catch {
+    // fallback
+  }
+  return 'Matteostbl/Axon';
+}
+
+secureHandle('koma:get-diagnostics', () => {
+  return {
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    platform: process.platform,
+    arch: process.arch,
+    osRelease: os.release(),
+    repoSlug: getFeedbackRepoSlug(),
+  };
+});
+
+secureHandle('koma:feedback-list-features', async (_event, opts) => {
+  const force = Boolean(opts?.force);
+  const repoSlug = getFeedbackRepoSlug();
+  const now = Date.now();
+  if (!force && featuresCache.repoSlug === repoSlug && now - featuresCache.fetchedAt < 5 * 60 * 1000 && featuresCache.items.length > 0) {
+    return { ok: true, repoSlug, items: featuresCache.items, cached: true };
+  }
+  try {
+    const url = `https://api.github.com/repos/${repoSlug}/issues?state=open&labels=enhancement&per_page=40`;
+    const resp = await net.fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `AXON/${app.getVersion()}`,
+      },
+    });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        repoSlug,
+        items: featuresCache.items,
+        error: `GitHub API (${resp.status})`,
+      };
+    }
+    const raw = await resp.json();
+    const items = (Array.isArray(raw) ? raw : [])
+      .filter((it) => it && !it.pull_request)
+      .map((it) => {
+        const labels = Array.isArray(it.labels)
+          ? it.labels.map((l) => (typeof l === 'string' ? l : String(l?.name || ''))).filter(Boolean)
+          : [];
+        const lowerLabels = labels.map((l) => l.toLowerCase());
+        const status = lowerLabels.includes('in-progress') || lowerLabels.includes('in progress')
+          ? 'in-progress'
+          : lowerLabels.includes('planned')
+            ? 'planned'
+            : 'open';
+        const votes =
+          (typeof it.reactions?.['+1'] === 'number' ? it.reactions['+1'] : 0) +
+          (typeof it.reactions?.heart === 'number' ? it.reactions.heart : 0);
+        const bodyClean = String(it.body || '')
+          .replace(/<!--[\s\S]*?-->/g, '')
+          .replace(/^#+\s*/gm, '')
+          .replace(/\r/g, '')
+          .trim()
+          .slice(0, 320);
+        return {
+          id: Number(it.id) || 0,
+          number: Number(it.number) || 0,
+          title: String(it.title || '').slice(0, 160),
+          body: bodyClean,
+          url: typeof it.html_url === 'string' ? it.html_url : `https://github.com/${repoSlug}/issues`,
+          author: String(it.user?.login || 'community'),
+          votes,
+          comments: Number(it.comments) || 0,
+          status,
+          labels,
+          createdAt: String(it.created_at || ''),
+        };
+      });
+    featuresCache = { fetchedAt: now, items, repoSlug };
+    return { ok: true, repoSlug, items, cached: false };
+  } catch (err) {
+    return {
+      ok: false,
+      repoSlug,
+      items: featuresCache.items,
+      error: err instanceof Error ? err.message : 'Erreur réseau GitHub',
+    };
+  }
 });
 
 secureHandle('koma:open-external', async (_event, url) => {

@@ -324,3 +324,51 @@ export function WinCloseIcon() {
     </svg>
   );
 }
+
+export function BugIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+      <path
+        d="M9 9.5V8a3 3 0 0 1 6 0v1.5M8 10h8a2 2 0 0 1 2 2v2a6 6 0 0 1-12 0v-2a2 2 0 0 1 2-2Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M6 12H3.5M20.5 12H18M6.5 16l-2.5 1.5M17.5 16l2.5 1.5M6.5 9.5L4.5 7.5M17.5 9.5l2-2M12 10v10"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function LightbulbIcon({ size = 16, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+      <path
+        d="M9.5 18h5M10.5 21h3M12 3a6 6 0 0 0-3.75 10.68c.58.47 1 1.13 1.12 1.88l.08.44h5.1l.08-.44c.12-.75.54-1.41 1.12-1.88A6 6 0 0 0 12 3Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function ThumbUpIcon({ size = 14, className = '' }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+      <path
+        d="M7 11v9H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3Zm0 0 3.7-6.48a1.5 1.5 0 0 1 2.75.74L13 10h5.45a2 2 0 0 1 1.96 2.38l-1.1 5.6A2.5 2.5 0 0 1 16.86 20H7"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

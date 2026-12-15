@@ -58,6 +58,8 @@ import { BarChartIcon, CalendarListIcon, ChevronIcon, GridIcon } from './compone
 import { StartupSplash } from './components/StartupSplash';
 import { ConsoleBootTransition } from './components/ConsoleBootTransition';
 import type { CustomArtworkPatch } from './components/GameSettingsModal';
+import type { SettingsTab } from './components/SettingsModal';
+import type { FeedbackSubTab } from './components/FeedbackPanel';
 import { GameContextMenu, type ContextMenuState } from './components/GameContextMenu';
 import { DesktopLibrary } from './views/DesktopLibrary';
 
@@ -117,8 +119,19 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [uiPrefs, setUiPrefs] = useState<PersistedUiPrefs>(() => loadPersistedUiPrefs());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('profile');
+  const [settingsFeedbackSubTab, setSettingsFeedbackSubTab] = useState<FeedbackSubTab>('features');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
+
+  const openSettingsAt = useCallback(
+    (tab: SettingsTab = 'profile', feedbackSubTab: FeedbackSubTab = 'features') => {
+      setSettingsInitialTab(tab);
+      setSettingsFeedbackSubTab(feedbackSubTab);
+      setSettingsOpen(true);
+    },
+    []
+  );
 
   // Trigger first-launch welcome guide once for brand-new installations
   useEffect(() => {
@@ -126,6 +139,18 @@ export function App() {
       setOnboardingOpen(true);
     }
   }, [initialReady, settings.onboardingCompleted]);
+
+  // Preload secondary view chunks quietly after initial paint so first click to Stats / Planning / Detail is 0ms instant
+  useEffect(() => {
+    if (!initialReady) return;
+    const timer = setTimeout(() => {
+      void import('./views/DesktopStats');
+      void import('./views/DesktopPlanner');
+      void import('./views/DesktopGameDetail');
+      void import('./components/SettingsModal');
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [initialReady]);
 
   useEffect(() => {
     komaSound.setEnabled(settings.uiSounds);
@@ -609,63 +634,123 @@ export function App() {
     });
   }, [initialReady, games.length]);
 
-  // Automatic background artwork downloader for ANY installed/manual game missing cover or hero (e.g. Astro Bot!)
+  // Automatic background artwork downloader for ALL non-Steam games (Riot, Epic, GOG, Ubisoft, Rockstar, Xbox, Local)
+  // and any installed/manual game missing cover, hero, icon, or logo.
+  // Uses a persistent non-canceling worker queue so setGames() updates never abort remaining downloads!
   const autoArtAttemptedRef = useRef<Set<string>>(new Set());
+  const autoArtQueueRef = useRef<Game[]>([]);
+  const autoArtRunningRef = useRef<boolean>(false);
+  const sgdbKeyRef = useRef<string>(settings.steamGridDbApiKey);
+  sgdbKeyRef.current = settings.steamGridDbApiKey;
+
   useEffect(() => {
     if (!initialReady || games.length === 0 || !window.komaWindow?.autoFetchArtworks) return;
-    const missing = games.filter(
-      (g) =>
-        g.installed &&
-        (!g.coverUrl || !g.heroUrl) &&
-        !autoArtAttemptedRef.current.has(g.id)
-    );
-    if (missing.length === 0) return;
 
-    for (const g of missing) autoArtAttemptedRef.current.add(g.id);
+    const keyTag = settings.steamGridDbApiKey ? 'sgdb' : 'free';
+    const isPlaceholderArt = (u?: string) =>
+      !u || u.includes('ddragon.leagueoflegends.com/cdn/img/champion/');
 
-    let cancelled = false;
-    (async () => {
-      for (const g of missing.slice(0, 6)) {
-        if (cancelled) break;
-        const res = await autoFetchArtworksForGame({
-          gameId: g.id,
-          title: g.title,
-          steamAppId: g.steamAppId,
-          steamGridDbApiKey: settings.steamGridDbApiKey,
-          downloadLocal: true,
-        });
-        if (cancelled || !res.ok) continue;
+    const userMetaMap = loadUserMetaMap();
+    const candidates = games.filter((g) => {
+      const attemptKey = `${g.id}::${keyTag}`;
+      if (autoArtAttemptedRef.current.has(attemptKey)) return false;
 
-        const patch: CustomArtworkPatch = {};
-        if (!g.heroUrl && res.heroUrl) patch.customHeroUrl = res.heroUrl;
-        if (!g.coverUrl && res.coverUrl) patch.customCoverUrl = res.coverUrl;
-        if ((!g.iconUrl || g.iconUrl.startsWith('data:image/png')) && res.iconUrl) {
-          patch.customIconUrl = res.iconUrl;
-        }
-        if (!g.logoUrl && res.logoUrl) patch.customLogoUrl = res.logoUrl;
+      const isNonSteam = g.platform !== 'steam';
+      if (!isNonSteam && !g.installed) return false;
 
-        if (Object.keys(patch).length > 0) {
-          saveUserMeta(g.id, patch);
-          setGames((prev) =>
-            prev.map((item) =>
-              item.id === g.id
-                ? {
-                    ...item,
-                    heroUrl: patch.customHeroUrl || item.heroUrl,
-                    coverUrl: patch.customCoverUrl || item.coverUrl,
-                    iconUrl: patch.customIconUrl || item.iconUrl,
-                    logoUrl: patch.customLogoUrl || item.logoUrl,
-                  }
-                : item
-            )
-          );
+      const meta = userMetaMap[g.id];
+      const hasUserCover = Boolean(meta?.customCoverUrl && !isPlaceholderArt(meta.customCoverUrl));
+      const hasUserHero = Boolean(meta?.customHeroUrl && !isPlaceholderArt(meta.customHeroUrl));
+      const hasUserLogo = Boolean(meta?.customLogoUrl);
+
+      const needsCover = !hasUserCover && isPlaceholderArt(g.coverUrl);
+      const needsHero = !hasUserHero && isPlaceholderArt(g.heroUrl);
+      const needsLogo = isNonSteam && !hasUserLogo && !g.logoUrl && Boolean(settings.steamGridDbApiKey);
+      const needsIcon =
+        isNonSteam &&
+        !meta?.customIconUrl &&
+        (!g.iconUrl || g.iconUrl.startsWith('data:image/png'));
+
+      return needsCover || needsHero || needsLogo || needsIcon;
+    });
+
+    if (candidates.length === 0) return;
+
+    for (const g of candidates) {
+      autoArtAttemptedRef.current.add(`${g.id}::${keyTag}`);
+      autoArtQueueRef.current.push(g);
+    }
+
+    if (autoArtRunningRef.current) return;
+    autoArtRunningRef.current = true;
+
+    const runWorker = async () => {
+      while (autoArtQueueRef.current.length > 0) {
+        const g = autoArtQueueRef.current.shift();
+        if (!g) break;
+        try {
+          const res = await autoFetchArtworksForGame({
+            gameId: g.id,
+            title: g.title,
+            steamAppId: g.steamAppId,
+            steamGridDbApiKey: sgdbKeyRef.current,
+            downloadLocal: true,
+          });
+          if (!res.ok) continue;
+
+          const latestMeta = loadUserMetaMap()[g.id];
+          const patch: CustomArtworkPatch = {};
+          if (
+            (!latestMeta?.customHeroUrl || isPlaceholderArt(latestMeta.customHeroUrl)) &&
+            isPlaceholderArt(g.heroUrl) &&
+            res.heroUrl
+          ) {
+            patch.customHeroUrl = res.heroUrl;
+          }
+          if (
+            (!latestMeta?.customCoverUrl || isPlaceholderArt(latestMeta.customCoverUrl)) &&
+            isPlaceholderArt(g.coverUrl) &&
+            res.coverUrl
+          ) {
+            patch.customCoverUrl = res.coverUrl;
+          }
+          if (
+            !latestMeta?.customIconUrl &&
+            (!g.iconUrl || g.iconUrl.startsWith('data:image/png')) &&
+            res.iconUrl
+          ) {
+            patch.customIconUrl = res.iconUrl;
+          }
+          if (!latestMeta?.customLogoUrl && !g.logoUrl && res.logoUrl) {
+            patch.customLogoUrl = res.logoUrl;
+          }
+
+          if (Object.keys(patch).length > 0) {
+            saveUserMeta(g.id, patch);
+            setGames((prev) =>
+              prev.map((item) =>
+                item.id === g.id
+                  ? {
+                      ...item,
+                      heroUrl: patch.customHeroUrl || item.heroUrl,
+                      coverUrl: patch.customCoverUrl || item.coverUrl,
+                      iconUrl: patch.customIconUrl || item.iconUrl,
+                      logoUrl: patch.customLogoUrl || item.logoUrl,
+                    }
+                  : item
+              )
+            );
+          }
+        } catch {
+          // continue cleanly to next game
         }
       }
-    })();
-
-    return () => {
-      cancelled = true;
     };
+
+    // Run 2 concurrent workers for snappy background hydration without overloading network/UI
+    void Promise.all([runWorker(), runWorker()]).finally(() => {
+      autoArtRunningRef.current = false;
+    });
   }, [initialReady, games, settings.steamGridDbApiKey]);
 
   // Real-time native Windows playtime tracking events (works for Steam & non-Steam, even launched outside KOMA!)
@@ -1406,7 +1491,6 @@ export function App() {
       />
 
       {initialReady && (
-        <Suspense fallback={null}>
         <AnimatePresence mode="wait">
           {mode === 'tv' ? (
             <motion.div
@@ -1417,6 +1501,7 @@ export function App() {
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               className="h-full w-full"
             >
+              <Suspense fallback={null}>
               <FullscreenTV
                 t={t}
                 games={tvGames}
@@ -1438,8 +1523,9 @@ export function App() {
                   setMode('desktop');
                 }}
                 onExitTvMode={() => setMode('desktop')}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => openSettingsAt('profile')}
               />
+              </Suspense>
             </motion.div>
           ) : (
             <motion.div
@@ -1506,6 +1592,8 @@ export function App() {
                 onSelectGame={handleSelectGame}
                 onContextMenuGame={handleContextMenuGame}
                 onOpenAddModal={() => setAddModalOpen(true)}
+                onOpenFeedback={(subTab) => openSettingsAt('feedback', subTab)}
+                language={settings.language}
               />
 
               {/* Resizable Vertical Sidebar Divider Handle */}
@@ -1647,7 +1735,7 @@ export function App() {
                     displayName={settings.displayName}
                     clock24h={settings.clock24h}
                     onToggleMode={enterTvMode}
-                    onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenSettings={() => openSettingsAt('profile')}
                   />
                 </header>
 
@@ -1687,10 +1775,11 @@ export function App() {
                     }
                     onAddGame={() => setAddModalOpen(true)}
                     onRescan={() => void runFullRefresh({ forceSteam: true, notify: true })}
-                    onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenSettings={() => openSettingsAt('integrations')}
                   />
                 </div>
 
+                <Suspense fallback={null}>
                 {desktopView === 'detail' && selectedGame ? (
                   <motion.div
                     key="view-detail"
@@ -1755,11 +1844,11 @@ export function App() {
                     />
                   </motion.div>
                 ) : null}
+                </Suspense>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
-        </Suspense>
       )}
 
       <Suspense fallback={null}>
@@ -1775,6 +1864,9 @@ export function App() {
       {settingsOpen && (
         <SettingsModal
           open={settingsOpen}
+          initialTab={settingsInitialTab}
+          initialFeedbackSubTab={settingsFeedbackSubTab}
+          currentMode={mode}
           t={t}
           settings={settings}
           games={games}
