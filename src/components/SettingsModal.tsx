@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { useGamepad, type GamepadAction } from '../hooks/useGamepad';
 import {
   DEFAULT_SETTINGS,
   getAvatarInitials,
@@ -8,6 +9,8 @@ import {
 import { komaSound } from '../services/soundService';
 import type { Game } from '../types/game';
 import type {
+  AudioDeviceInfo,
+  DisplayOptionInfo,
   KomaDataDocument,
   KomaStorageStats,
   KomaUpdaterState,
@@ -116,6 +119,8 @@ export function SettingsModal({
   const [importingData, setImportingData] = useState(false);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [updaterState, setUpdaterState] = useState<KomaUpdaterState | null>(null);
+  const [displays, setDisplays] = useState<DisplayOptionInfo[]>([]);
+  const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([]);
   const [loginItemEnabled, setLoginItemEnabled] = useState<boolean>(settings.launchAtLogin);
   const [shortcutStatus, setShortcutStatus] = useState<{
     desktopExists: boolean;
@@ -124,15 +129,180 @@ export function SettingsModal({
   } | null>(null);
   const [shortcutHint, setShortcutHint] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [gpZone, setGpZone] = useState<'sidebar' | 'content'>('sidebar');
+  const [gpActive, setGpActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const gpFocusedElRef = useRef<HTMLElement | null>(null);
 
   const isFr = settings.language === 'fr';
+  const isTv = currentMode === 'tv';
+
+  const tabOrder: SettingsTab[] = useMemo(
+    () => ['profile', 'library', 'app', 'integrations', 'feedback'],
+    []
+  );
+
+  const clearGpFocus = useCallback(() => {
+    if (gpFocusedElRef.current) {
+      gpFocusedElRef.current.removeAttribute('data-gp-focus');
+      gpFocusedElRef.current = null;
+    }
+  }, []);
+
+  const getFocusableControls = useCallback((): HTMLElement[] => {
+    const root = contentScrollRef.current;
+    if (!root) return [];
+    const nodes = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not([type="file"]):not(:disabled), select:not(:disabled), textarea:not(:disabled)'
+      )
+    );
+    return nodes.filter((el) => el.offsetParent !== null && el.getBoundingClientRect().width > 0);
+  }, []);
+
+  const focusControlAt = useCallback(
+    (index: number) => {
+      const list = getFocusableControls();
+      clearGpFocus();
+      if (list.length === 0) return false;
+      const clamped = Math.max(0, Math.min(index, list.length - 1));
+      const el = list[clamped];
+      el.setAttribute('data-gp-focus', 'true');
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      gpFocusedElRef.current = el;
+      return true;
+    },
+    [getFocusableControls, clearGpFocus]
+  );
 
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
+      setGpZone('sidebar');
+      setGpActive(currentMode === 'tv');
+      clearGpFocus();
+    } else {
+      clearGpFocus();
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, currentMode, clearGpFocus]);
+
+  useEffect(() => {
+    clearGpFocus();
+    if (gpZone === 'content' && open) {
+      const timer = setTimeout(() => {
+        focusControlAt(0);
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTab, gpZone, open, clearGpFocus, focusControlAt]);
+
+  const handleSettingsGamepad = useCallback(
+    (action: GamepadAction) => {
+      if (!open) return;
+      setGpActive(true);
+
+      if (action === 'TAB_PREV') {
+        komaSound.playTabSwitch();
+        setActiveTab((cur) => {
+          const idx = tabOrder.indexOf(cur);
+          return tabOrder[(idx - 1 + tabOrder.length) % tabOrder.length];
+        });
+        return;
+      }
+      if (action === 'TAB_NEXT') {
+        komaSound.playTabSwitch();
+        setActiveTab((cur) => {
+          const idx = tabOrder.indexOf(cur);
+          return tabOrder[(idx + 1) % tabOrder.length];
+        });
+        return;
+      }
+
+      if (gpZone === 'sidebar') {
+        if (action === 'UP') {
+          komaSound.playTabSwitch();
+          setActiveTab((cur) => {
+            const idx = tabOrder.indexOf(cur);
+            return tabOrder[Math.max(0, idx - 1)];
+          });
+        } else if (action === 'DOWN') {
+          komaSound.playTabSwitch();
+          setActiveTab((cur) => {
+            const idx = tabOrder.indexOf(cur);
+            return tabOrder[Math.min(tabOrder.length - 1, idx + 1)];
+          });
+        } else if (action === 'RIGHT' || action === 'CONFIRM') {
+          komaSound.playNavTick();
+          setGpZone('content');
+        } else if (action === 'BACK') {
+          komaSound.playBack();
+          onClose();
+        }
+        return;
+      }
+
+      // Inside right content pane
+      const list = getFocusableControls();
+      const curIdx = gpFocusedElRef.current ? list.indexOf(gpFocusedElRef.current) : -1;
+      const activeEl = curIdx >= 0 ? list[curIdx] : list[0] ?? null;
+
+      if (action === 'BACK') {
+        komaSound.playNavTick();
+        clearGpFocus();
+        setGpZone('sidebar');
+        return;
+      }
+
+      if (action === 'UP') {
+        komaSound.playNavTick();
+        focusControlAt(curIdx <= 0 ? 0 : curIdx - 1);
+      } else if (action === 'DOWN') {
+        komaSound.playNavTick();
+        focusControlAt(curIdx < 0 ? 0 : Math.min(list.length - 1, curIdx + 1));
+      } else if (action === 'LEFT') {
+        if (activeEl instanceof HTMLInputElement && activeEl.type === 'range') {
+          const curVal = Number(activeEl.value || 0);
+          const nextVal = Math.max(0, curVal - 10);
+          onUpdateSettings({ uiSoundVolume: nextVal });
+          komaSound.playNavTick();
+          return;
+        }
+        komaSound.playNavTick();
+        clearGpFocus();
+        setGpZone('sidebar');
+      } else if (action === 'RIGHT') {
+        if (activeEl instanceof HTMLInputElement && activeEl.type === 'range') {
+          const curVal = Number(activeEl.value || 0);
+          const nextVal = Math.min(100, curVal + 10);
+          onUpdateSettings({ uiSoundVolume: nextVal });
+          komaSound.playNavTick();
+          return;
+        }
+        komaSound.playNavTick();
+        focusControlAt(curIdx < 0 ? 0 : Math.min(list.length - 1, curIdx + 1));
+      } else if (action === 'CONFIRM' && activeEl) {
+        komaSound.playConfirm();
+        if (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') {
+          activeEl.focus();
+        } else {
+          activeEl.click();
+        }
+      }
+    },
+    [
+      open,
+      gpZone,
+      tabOrder,
+      getFocusableControls,
+      focusControlAt,
+      clearGpFocus,
+      onClose,
+      onUpdateSettings,
+    ]
+  );
+
+  useGamepad(handleSettingsGamepad, open);
 
   useEffect(() => {
     if (!open || activeTab !== 'app') return;
@@ -147,6 +317,16 @@ export function SettingsModal({
     void window.komaWindow?.getLoginItemStatus?.().then((st) => {
       if (active && st) {
         setLoginItemEnabled(Boolean(st.openAtLogin));
+      }
+    });
+    void window.komaWindow?.getDisplays?.().then((list) => {
+      if (active && Array.isArray(list)) {
+        setDisplays(list);
+      }
+    });
+    void window.komaWindow?.getAudioDevices?.().then((list) => {
+      if (active && Array.isArray(list)) {
+        setAudioDevices(list);
       }
     });
     const unsub = window.komaWindow?.onUpdaterStatus?.((st) => {
@@ -335,7 +515,12 @@ export function SettingsModal({
             exit={{ opacity: 0, scale: 0.97, y: 10 }}
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-[660px] max-h-[88vh] w-full max-w-[880px] overflow-hidden rounded-[24px] bg-[#121318]/96 shadow-[0_32px_90px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+            style={isTv ? { zoom: 1.24 } : undefined}
+            className={`flex overflow-hidden rounded-[24px] bg-[#121318]/96 shadow-[0_32px_90px_rgba(0,0,0,0.85)] backdrop-blur-2xl ${
+              isTv
+                ? 'h-[640px] max-h-[76vh] w-full max-w-[940px]'
+                : 'h-[660px] max-h-[88vh] w-full max-w-[880px]'
+            }`}
           >
             {/* Left Settings Rail */}
             <aside className="flex w-[228px] shrink-0 flex-col justify-between bg-white/[0.025] p-5">
@@ -391,6 +576,7 @@ export function SettingsModal({
                 <nav className="space-y-1">
                   {tabs.map((tab) => {
                     const active = activeTab === tab.id;
+                    const sidebarFocused = active && gpActive && gpZone === 'sidebar';
                     return (
                       <button
                         key={tab.id}
@@ -398,14 +584,17 @@ export function SettingsModal({
                         onClick={() => {
                           komaSound.playTabSwitch();
                           setActiveTab(tab.id);
+                          setGpZone('content');
                         }}
                         className={`relative flex w-full cursor-pointer items-center rounded-[12px] px-3.5 py-2.5 text-left text-[13.5px] transition-colors ${
-                          active
-                            ? 'font-semibold text-white'
-                            : 'font-medium text-white/55 hover:bg-white/[0.04] hover:text-white/90'
+                          sidebarFocused
+                            ? 'bg-white font-semibold text-[#07080B]'
+                            : active
+                              ? 'font-semibold text-white'
+                              : 'font-medium text-white/55 hover:bg-white/[0.04] hover:text-white/90'
                         }`}
                       >
-                        {active && (
+                        {active && !sidebarFocused && (
                           <motion.span
                             layoutId="koma-settings-tab"
                             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
@@ -421,7 +610,7 @@ export function SettingsModal({
 
               <div className="flex items-center gap-2 px-2 text-[11px] font-medium text-white/40">
                 <KomaLogo size={16} />
-                <span>AXON • v{updaterState?.currentVersion || '1.0.3'}</span>
+                <span>AXON • v{updaterState?.currentVersion || '1.1.0'}</span>
               </div>
             </aside>
 
@@ -445,7 +634,7 @@ export function SettingsModal({
               </div>
 
               {/* Scrollable Tab Body */}
-              <div className="flex-1 overflow-y-auto px-7 pb-7">
+              <div ref={contentScrollRef} className="flex-1 overflow-y-auto px-7 pb-7">
                 {/* ======================== TAB 1: PROFILE ======================== */}
                 {activeTab === 'profile' && (
                   <div className="space-y-4">
@@ -1076,6 +1265,205 @@ export function SettingsModal({
                       </div>
                     </div>
 
+                    {/* Console Mode Display & Game Launch Target */}
+                    <div className="space-y-3.5 rounded-[18px] bg-white/[0.035] p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-semibold text-white/95">
+                            {isFr ? 'Écran du mode Console' : 'Console mode display'}
+                          </div>
+                          <div className="mt-0.5 text-xs text-white/45">
+                            {isFr
+                              ? 'Choisis sur quel écran AXON passe en mode Console (bouton Guide Xbox / PS ou bouton TV).'
+                              : 'Choose which monitor opens Console mode (Xbox / PlayStation Guide button or TV button).'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void window.komaWindow?.getDisplays?.().then((list) => {
+                              if (Array.isArray(list)) setDisplays(list);
+                            });
+                          }}
+                          title={isFr ? 'Actualiser les écrans' : 'Refresh displays'}
+                          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.06] text-white/70 transition hover:bg-white/[0.12] hover:text-white"
+                        >
+                          <RefreshIcon size={13} />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            komaSound.playTabSwitch();
+                            onUpdateSettings({ consoleDisplayId: 'auto' });
+                          }}
+                          className={`cursor-pointer rounded-[12px] px-3.5 py-2 text-left text-xs transition ${
+                            (settings.consoleDisplayId || 'auto') === 'auto'
+                              ? 'bg-koma-accent font-bold text-[#07080B]'
+                              : 'bg-[#07080B]/55 font-medium text-white/80 hover:bg-white/[0.08] hover:text-white'
+                          }`}
+                        >
+                          <div>{isFr ? 'Écran actuel (auto)' : 'Current display (auto)'}</div>
+                          <div
+                            className={`mt-0.5 text-[10px] ${
+                              (settings.consoleDisplayId || 'auto') === 'auto'
+                                ? 'text-[#07080B]/70'
+                                : 'text-white/40'
+                            }`}
+                          >
+                            {isFr ? 'Suit la fenêtre AXON' : 'Follows AXON window'}
+                          </div>
+                        </button>
+
+                        {displays.map((d, idx) => {
+                          const active = settings.consoleDisplayId === d.id;
+                          return (
+                            <button
+                              key={d.id}
+                              type="button"
+                              onClick={() => {
+                                komaSound.playTabSwitch();
+                                onUpdateSettings({ consoleDisplayId: d.id });
+                              }}
+                              className={`cursor-pointer rounded-[12px] px-3.5 py-2 text-left text-xs transition ${
+                                active
+                                  ? 'bg-koma-accent font-bold text-[#07080B]'
+                                  : 'bg-[#07080B]/55 font-medium text-white/80 hover:bg-white/[0.08] hover:text-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span>{d.label || `${isFr ? 'Écran' : 'Display'} ${idx + 1}`}</span>
+                                {d.isPrimary && (
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                                      active
+                                        ? 'bg-[#07080B]/15 text-[#07080B]'
+                                        : 'bg-white/[0.08] text-white/60'
+                                    }`}
+                                  >
+                                    {isFr ? 'Principal' : 'Primary'}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className={`mt-0.5 text-[10px] tabular-nums ${
+                                  active ? 'text-[#07080B]/70' : 'text-white/40'
+                                }`}
+                              >
+                                {d.nativeWidth} × {d.nativeHeight}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="h-px bg-white/[0.06]" />
+
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-sm font-semibold text-white/95">
+                            {isFr
+                              ? 'Lancer les jeux sur l’écran du mode Console'
+                              : 'Launch games on the Console mode display'}
+                          </div>
+                          <div className="mt-0.5 text-xs text-white/45">
+                            {isFr
+                              ? 'Définit temporairement cet écran en écran principal Windows pendant le mode Console (et rétablit ton écran bureau automatiquement à la sortie).'
+                              : 'Temporarily sets this monitor as the Windows primary display while in Console mode (automatically restored on exit).'}
+                          </div>
+                        </div>
+                        <ToggleSwitch
+                          checked={settings.launchGamesOnConsoleDisplay}
+                          disabled={(settings.consoleDisplayId || 'auto') === 'auto'}
+                          onChange={() =>
+                            onUpdateSettings({
+                              launchGamesOnConsoleDisplay: !settings.launchGamesOnConsoleDisplay,
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div className="h-px bg-white/[0.06]" />
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-semibold text-white/95">
+                            {isFr ? 'Périphérique audio en mode Console' : 'Console mode audio output'}
+                          </div>
+                          <div className="mt-0.5 text-xs text-white/45">
+                            {isFr
+                              ? 'Bascule automatiquement le son Windows vers ta télé ou tes enceintes dès que le mode Console s’ouvre, puis rétablit ton casque à la sortie.'
+                              : 'Automatically switches Windows audio output to your TV or speakers in Console mode, and restores your desktop audio on exit.'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void window.komaWindow?.getAudioDevices?.().then((list) => {
+                              if (Array.isArray(list)) setAudioDevices(list);
+                            });
+                          }}
+                          title={isFr ? 'Actualiser les sorties audio' : 'Refresh audio devices'}
+                          className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.06] text-white/70 transition hover:bg-white/[0.12] hover:text-white"
+                        >
+                          <RefreshIcon size={13} />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            komaSound.playTabSwitch();
+                            onUpdateSettings({ consoleAudioDeviceId: 'auto' });
+                          }}
+                          className={`cursor-pointer rounded-[12px] px-3.5 py-2 text-left text-xs transition ${
+                            (settings.consoleAudioDeviceId || 'auto') === 'auto'
+                              ? 'bg-koma-accent font-bold text-[#07080B]'
+                              : 'bg-[#07080B]/55 font-medium text-white/80 hover:bg-white/[0.08] hover:text-white'
+                          }`}
+                        >
+                          <div>{isFr ? 'Par défaut Windows (ne pas changer)' : 'Windows default (keep)'}</div>
+                        </button>
+
+                        {audioDevices.map((dev) => {
+                          const active = settings.consoleAudioDeviceId === dev.id;
+                          return (
+                            <button
+                              key={dev.id}
+                              type="button"
+                              onClick={() => {
+                                komaSound.playTabSwitch();
+                                onUpdateSettings({ consoleAudioDeviceId: dev.id });
+                              }}
+                              className={`cursor-pointer rounded-[12px] px-3.5 py-2 text-left text-xs transition ${
+                                active
+                                  ? 'bg-koma-accent font-bold text-[#07080B]'
+                                  : 'bg-[#07080B]/55 font-medium text-white/80 hover:bg-white/[0.08] hover:text-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span>{dev.name}</span>
+                                {dev.isDefault && (
+                                  <span
+                                    className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                                      active
+                                        ? 'bg-[#07080B]/15 text-[#07080B]'
+                                        : 'bg-white/[0.08] text-white/60'
+                                    }`}
+                                  >
+                                    {isFr ? 'Actuel' : 'Current'}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Behavior, Controller & Performance */}
                     <div className="space-y-3 rounded-[18px] bg-white/[0.035] p-5">
                       <div className="flex items-center justify-between gap-4">
@@ -1385,7 +1773,7 @@ export function SettingsModal({
                               {t.updatesTitle}
                             </span>
                             <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/75">
-                              v{updaterState?.currentVersion || '1.0.3'}
+                              v{updaterState?.currentVersion || '1.1.0'}
                             </span>
                             {updaterState && (
                               <span

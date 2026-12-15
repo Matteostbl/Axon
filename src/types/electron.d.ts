@@ -328,6 +328,22 @@ export interface AppDiagnosticsInfo {
   repoSlug: string;
 }
 
+export interface DisplayOptionInfo {
+  id: string;
+  label: string;
+  nativeWidth: number;
+  nativeHeight: number;
+  bounds: { x: number; y: number; width: number; height: number };
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
 export interface LibraryCachePayload {
   savedAt: string;
   games: Game[];
@@ -339,12 +355,19 @@ export interface KomaNativeWindowBridge {
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<boolean>;
   close: () => Promise<void>;
+  quitApp?: () => Promise<boolean>;
+  shutdownPc?: () => Promise<boolean>;
   setFullscreen: (enabled: boolean) => Promise<void>;
+  getDisplays?: () => Promise<DisplayOptionInfo[]>;
+  getAudioDevices?: () => Promise<AudioDeviceInfo[]>;
   setBackgroundPrefs: (prefs: {
     keepInTray?: boolean;
     xboxGuideGlobal?: boolean;
     ecoModeOnGameLaunch?: boolean;
     reopenAfterGameExit?: boolean;
+    consoleDisplayId?: string;
+    launchGamesOnConsoleDisplay?: boolean;
+    consoleAudioDeviceId?: string;
   }) => Promise<boolean>;
   getLoginItemStatus?: () => Promise<{ openAtLogin: boolean; packaged: boolean }>;
   setLoginItem?: (payload: {
@@ -516,7 +539,7 @@ export interface KomaNativeWindowBridge {
   trackerSetEnabled: (enabled: boolean) => Promise<boolean>;
   onPlaytimeUpdate: (cb: (state: PlaytimeTrackerState) => void) => () => void;
   onSessionRecorded: (cb: (record: PlaytimeSessionRecord) => void) => () => void;
-  onXboxGuide: (cb: (data: { forceTv: boolean }) => void) => () => void;
+  onXboxGuide: (cb: (data: { forceTv: boolean; toggleGuideMenu?: boolean }) => void) => () => void;
   onGamepadAction: (cb: (action: string) => void) => () => void;
   onGamepadStatus: (cb: (status: { connected: boolean; battery: number }) => void) => () => void;
   onPowerMode?: (cb: (state: { lowPower: boolean; inGame: boolean }) => void) => () => void;

@@ -47,9 +47,17 @@ interface FullscreenTVProps {
   onOpenDesktopDetail: (game: Game) => void;
   onExitTvMode: () => void;
   onOpenSettings: () => void;
+  inputSuspended?: boolean;
+  guideMenuToggleSeq?: number;
 }
 
-const TV_TAB_IDS: TvTab[] = ['recent', 'library', 'favorites', 'achievements', 'playtime'];
+const TV_TAB_IDS: TvTab[] = ['recent', 'library', 'favorites'];
+
+type TvFocusZone = 'header' | 'carousel' | 'actions';
+type TvActionTarget = 'play' | 'more' | 'sessions' | 'achievements';
+type TvOverlayMode = null | 'detail' | 'sessions' | 'achievements' | 'guide';
+
+type GuideMenuActionId = 'resume' | 'windowed' | 'settings' | 'quit' | 'shutdown';
 
 export function FullscreenTV({
   t,
@@ -69,36 +77,122 @@ export function FullscreenTV({
   onOpenDesktopDetail,
   onExitTvMode,
   onOpenSettings,
+  inputSuspended = false,
+  guideMenuToggleSeq = 0,
 }: FullscreenTVProps) {
   const [activeTab, setActiveTab] = useState<TvTab>('recent');
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const [focusZone, setFocusZone] = useState<TvFocusZone>('carousel');
+  const [headerFocusIndex, setHeaderFocusIndex] = useState(0); // 0 = Windowed mode pill, 1 = Profile avatar
+  const [actionFocusIndex, setActionFocusIndex] = useState(0);
+  const [guideFocusIndex, setGuideFocusIndex] = useState(0);
+  const [confirmShutdown, setConfirmShutdown] = useState(false);
   const [logoOk, setLogoOk] = useState(true);
-  const [detailOverlayOpen, setDetailOverlayOpen] = useState(false);
+  const [heroCurrUrl, setHeroCurrUrl] = useState<string | null>(null);
+  const [heroPrevUrl, setHeroPrevUrl] = useState<string | null>(null);
+  const [heroCurrReady, setHeroCurrReady] = useState(false);
+  const [activeOverlay, setActiveOverlay] = useState<TvOverlayMode>(null);
   const [overlayAch, setOverlayAch] = useState<Game['steamAchievements']>(undefined);
   const [overlayBackloggd, setOverlayBackloggd] = useState<Game['backloggd']>(undefined);
   const [overlayHltb, setOverlayHltb] = useState<Game['hltb']>(undefined);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const overlayScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevGuideSeqRef = useRef(guideMenuToggleSeq);
+
+  const isFr = t.play === 'Jouer';
 
   const tvTabs: { id: TvTab; label: string }[] = [
     { id: 'recent', label: t.tvRecent },
     { id: 'library', label: t.tvLibrary },
     { id: 'favorites', label: t.tvFavorites },
-    { id: 'achievements', label: t.tvAchievements },
-    { id: 'playtime', label: t.tvPlaytime },
   ];
+
+  // Header D-pad items: ONLY right-side controls (tabs are switched via LB/RB!)
+  // [0] = Retour au mode fenêtré, [1] = Profil / Paramètres
+  const headerItemsCount = 2;
+
+  const guideMenuItems = useMemo<{ id: GuideMenuActionId; label: string; danger?: boolean }[]>(
+    () => [
+      { id: 'resume', label: isFr ? 'Continuer' : 'Continue' },
+      { id: 'windowed', label: isFr ? 'Fermer le mode plein écran' : 'Exit fullscreen mode' },
+      { id: 'settings', label: isFr ? 'Paramètres' : 'Settings' },
+      { id: 'quit', label: isFr ? 'Fermer AXON' : 'Quit AXON' },
+      {
+        id: 'shutdown',
+        label: confirmShutdown
+          ? isFr
+            ? 'Confirmer l’extinction du PC'
+            : 'Confirm PC shutdown'
+          : isFr
+            ? 'Éteindre l’ordinateur'
+            : 'Shut down PC',
+        danger: true,
+      },
+    ],
+    [isFr, confirmShutdown]
+  );
+
+  // Toggle the 10-foot Guide / Power menu whenever Guide button is pressed while already in Console Mode
+  useEffect(() => {
+    if (guideMenuToggleSeq === prevGuideSeqRef.current) return;
+    prevGuideSeqRef.current = guideMenuToggleSeq;
+    setConfirmShutdown(false);
+    setGuideFocusIndex(0);
+    setActiveOverlay((cur) => {
+      if (cur === 'guide') {
+        komaSound.playBack();
+        return null;
+      }
+      komaSound.playConfirm();
+      return 'guide';
+    });
+  }, [guideMenuToggleSeq]);
+
+  const executeGuideAction = useCallback(
+    (id: GuideMenuActionId) => {
+      if (id === 'resume') {
+        komaSound.playBack();
+        setConfirmShutdown(false);
+        setActiveOverlay(null);
+      } else if (id === 'windowed') {
+        komaSound.playBack();
+        setConfirmShutdown(false);
+        setActiveOverlay(null);
+        onExitTvMode();
+      } else if (id === 'settings') {
+        komaSound.playConfirm();
+        setConfirmShutdown(false);
+        setActiveOverlay(null);
+        onOpenSettings();
+      } else if (id === 'quit') {
+        komaSound.playBack();
+        setConfirmShutdown(false);
+        setActiveOverlay(null);
+        if (window.komaWindow?.quitApp) {
+          void window.komaWindow.quitApp();
+        } else {
+          window.close();
+        }
+      } else if (id === 'shutdown') {
+        if (!confirmShutdown) {
+          komaSound.playConfirm();
+          setConfirmShutdown(true);
+          return;
+        }
+        komaSound.playBack();
+        setConfirmShutdown(false);
+        setActiveOverlay(null);
+        void window.komaWindow?.shutdownPc?.();
+      }
+    },
+    [confirmShutdown, onExitTvMode, onOpenSettings]
+  );
 
   const filteredGames = useMemo(() => {
     const list = [...games];
     if (activeTab === 'favorites') {
       const favs = list.filter((g) => g.isFavorite);
       return favs.length > 0 ? favs : list;
-    }
-    if (activeTab === 'playtime') {
-      return list.sort((a, b) => b.playtimeHours - a.playtimeHours);
-    }
-    if (activeTab === 'achievements') {
-      const steamOnly = list.filter((g) => g.platform === 'steam');
-      return steamOnly.length > 0 ? steamOnly : list;
     }
     if (activeTab === 'recent') {
       return list.sort((a, b) => (b.lastPlayedTimestamp ?? 0) - (a.lastPlayedTimestamp ?? 0));
@@ -119,14 +213,72 @@ export function FullscreenTV({
   }, [filteredGames.length]);
 
   const activeGame = filteredGames[focusedIndex] ?? filteredGames[0];
+  const activeSteamAch =
+    activeGame?.platform === 'steam' ? activeGame.steamAchievements : undefined;
+  const hasProgressCard = Boolean(
+    activeGame?.platform === 'steam' && activeSteamAch && activeSteamAch.totalCount > 0
+  );
+
+  const actionTargets = useMemo<TvActionTarget[]>(() => {
+    const items: TvActionTarget[] = ['play', 'more', 'sessions'];
+    if (hasProgressCard) items.push('achievements');
+    return items;
+  }, [hasProgressCard]);
+
+  // Clamp action focus when active game changes (e.g. from game with achievements to one without)
+  useEffect(() => {
+    setActionFocusIndex((idx) => Math.min(idx, Math.max(0, actionTargets.length - 1)));
+  }, [actionTargets.length]);
 
   useEffect(() => {
     setLogoOk(Boolean(activeGame?.logoUrl));
   }, [activeGame?.id, activeGame?.logoUrl]);
 
-  // Hydrate live HLTB, Backloggd & Steam achievements when the 10-foot detail overlay opens
+  // Zero-artifact double-buffered 4K hero backdrop:
+  // Keeps at most 2 GPU layers ever (never stacks AnimatePresence 4K textures during fast scrolling)
+  // and only crossfades once the target image is decoded in memory!
+  const targetHeroUrl = activeGame?.heroUrl || activeGame?.coverUrl || null;
   useEffect(() => {
-    if (!detailOverlayOpen || !activeGame) return;
+    if (!targetHeroUrl) {
+      setHeroPrevUrl(null);
+      setHeroCurrUrl(null);
+      setHeroCurrReady(false);
+      return;
+    }
+    if (targetHeroUrl === heroCurrUrl) return;
+
+    let cancelled = false;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = targetHeroUrl;
+
+    const commit = () => {
+      if (cancelled) return;
+      setHeroPrevUrl((prev) => heroCurrUrl || prev);
+      setHeroCurrReady(false);
+      setHeroCurrUrl(targetHeroUrl);
+      requestAnimationFrame(() => {
+        if (!cancelled) setHeroCurrReady(true);
+      });
+    };
+
+    if (img.complete && img.naturalWidth > 0) {
+      commit();
+    } else if (typeof img.decode === 'function') {
+      img.decode().then(commit).catch(commit);
+    } else {
+      img.onload = commit;
+      img.onerror = commit;
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetHeroUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Hydrate live HLTB, Backloggd & Steam achievements when Detail or Achievements overlay opens
+  useEffect(() => {
+    if ((activeOverlay !== 'detail' && activeOverlay !== 'achievements') || !activeGame) return;
     setOverlayAch(activeGame.steamAchievements);
     setOverlayBackloggd(activeGame.backloggd);
     setOverlayHltb(activeGame.hltb);
@@ -134,15 +286,17 @@ export function FullscreenTV({
     let cancelled = false;
     const isMultiOnly = isNonSoloGame(activeGame);
 
-    if ((!isMultiOnly || !hideHltbOnMultiplayer) && !activeGame.hltb) {
-      fetchLiveHltb({ title: activeGame.title, steamAppId: activeGame.steamAppId }).then((res) => {
-        if (!cancelled && res) setOverlayHltb(res);
-      });
-    }
-    if (!activeGame.backloggd) {
-      fetchLiveBackloggd(activeGame.title).then((bg) => {
-        if (!cancelled && bg) setOverlayBackloggd(bg);
-      });
+    if (activeOverlay === 'detail') {
+      if ((!isMultiOnly || !hideHltbOnMultiplayer) && !activeGame.hltb) {
+        fetchLiveHltb({ title: activeGame.title, steamAppId: activeGame.steamAppId }).then((res) => {
+          if (!cancelled && res) setOverlayHltb(res);
+        });
+      }
+      if (!activeGame.backloggd) {
+        fetchLiveBackloggd(activeGame.title).then((bg) => {
+          if (!cancelled && bg) setOverlayBackloggd(bg);
+        });
+      }
     }
     if (
       activeGame.platform === 'steam' &&
@@ -165,7 +319,7 @@ export function FullscreenTV({
     return () => {
       cancelled = true;
     };
-  }, [detailOverlayOpen, activeGame, hideHltbOnMultiplayer, steamId64, steamApiKey]);
+  }, [activeOverlay, activeGame, hideHltbOnMultiplayer, steamId64, steamApiKey]);
 
   // Exact mathematical PS5 carousel anchoring:
   // Every card before focusedIndex has tv-default width, so target scrollLeft is ALWAYS
@@ -191,25 +345,161 @@ export function FullscreenTV({
 
   const handleAction = useCallback(
     (action: GamepadAction) => {
-      if (detailOverlayOpen) {
-        if (action === 'BACK' || action === 'DETAILS') {
+      if (inputSuspended) return;
+
+      // 1. Inside the 10-foot Guide / Power menu
+      if (activeOverlay === 'guide') {
+        if (action === 'BACK' || action === 'TOGGLE_MODE') {
           komaSound.playBack();
-          setDetailOverlayOpen(false);
-        } else if (action === 'CONFIRM' && activeGame) {
-          komaSound.playLaunch();
-          if (activeGame.installed) onLaunchGame(activeGame);
-          else onInstallGame(activeGame);
-        } else if (action === 'FILTER' && activeGame) {
-          komaSound.playConfirm();
-          onToggleFavorite(activeGame.id);
-        } else if (action === 'TOGGLE_MODE') {
-          komaSound.playBack();
-          setDetailOverlayOpen(false);
-          onExitTvMode();
+          setConfirmShutdown(false);
+          setActiveOverlay(null);
+        } else if (action === 'UP') {
+          setConfirmShutdown(false);
+          setGuideFocusIndex((i) => {
+            const next = Math.max(0, i - 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'DOWN') {
+          setConfirmShutdown(false);
+          setGuideFocusIndex((i) => {
+            const next = Math.min(guideMenuItems.length - 1, i + 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'CONFIRM') {
+          const item = guideMenuItems[guideFocusIndex];
+          if (item) executeGuideAction(item.id);
         }
         return;
       }
 
+      // 1B. Inside any other 10-foot overlay (detail / sessions / achievements)
+      if (activeOverlay) {
+        if (action === 'BACK' || (action === 'DETAILS' && activeOverlay === 'detail')) {
+          komaSound.playBack();
+          setActiveOverlay(null);
+        } else if (action === 'UP') {
+          overlayScrollRef.current?.scrollBy({ top: -180, behavior: 'smooth' });
+        } else if (action === 'DOWN') {
+          overlayScrollRef.current?.scrollBy({ top: 180, behavior: 'smooth' });
+        } else if (action === 'CONFIRM' && activeOverlay === 'detail' && activeGame) {
+          komaSound.playLaunch();
+          if (activeGame.installed) onLaunchGame(activeGame);
+          else onInstallGame(activeGame);
+        } else if (action === 'FILTER' && activeOverlay === 'detail' && activeGame) {
+          komaSound.playConfirm();
+          onToggleFavorite(activeGame.id);
+        } else if (action === 'TOGGLE_MODE') {
+          komaSound.playConfirm();
+          setConfirmShutdown(false);
+          setGuideFocusIndex(0);
+          setActiveOverlay('guide');
+        }
+        return;
+      }
+
+      // Global shoulder tab switchers & Y details work from any zone
+      if (action === 'TAB_PREV') {
+        komaSound.playTabSwitch();
+        setActiveTab((cur) => {
+          const idx = TV_TAB_IDS.indexOf(cur);
+          return TV_TAB_IDS[(idx - 1 + TV_TAB_IDS.length) % TV_TAB_IDS.length];
+        });
+        return;
+      }
+      if (action === 'TAB_NEXT' || action === 'FILTER') {
+        komaSound.playTabSwitch();
+        setActiveTab((cur) => {
+          const idx = TV_TAB_IDS.indexOf(cur);
+          return TV_TAB_IDS[(idx + 1) % TV_TAB_IDS.length];
+        });
+        return;
+      }
+      if (action === 'DETAILS' && activeGame) {
+        komaSound.playConfirm();
+        setActiveOverlay('detail');
+        return;
+      }
+      if (action === 'TOGGLE_MODE') {
+        komaSound.playConfirm();
+        setConfirmShutdown(false);
+        setGuideFocusIndex(0);
+        setActiveOverlay('guide');
+        return;
+      }
+
+      // 2. HEADER ZONE (Windowed Mode Pill + Profile/Settings Avatar — tabs are switched via LB/RB)
+      if (focusZone === 'header') {
+        if (action === 'LEFT') {
+          setHeaderFocusIndex((i) => {
+            const next = Math.max(0, i - 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'RIGHT') {
+          setHeaderFocusIndex((i) => {
+            const next = Math.min(headerItemsCount - 1, i + 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'DOWN' || action === 'BACK') {
+          komaSound.playNavTick();
+          setFocusZone('carousel');
+        } else if (action === 'CONFIRM') {
+          if (headerFocusIndex === 0) {
+            komaSound.playBack();
+            onExitTvMode();
+          } else {
+            komaSound.playConfirm();
+            onOpenSettings();
+          }
+        }
+        return;
+      }
+
+      // 3. ACTIONS ZONE (Play/Install -> More -> Sessions -> Achievements)
+      if (focusZone === 'actions') {
+        if (action === 'LEFT') {
+          setActionFocusIndex((i) => {
+            const next = Math.max(0, i - 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'RIGHT') {
+          setActionFocusIndex((i) => {
+            const next = Math.min(actionTargets.length - 1, i + 1);
+            if (next !== i) komaSound.playNavTick();
+            return next;
+          });
+        } else if (action === 'UP' || action === 'BACK') {
+          komaSound.playNavTick();
+          setFocusZone('carousel');
+        } else if (action === 'CONFIRM' && activeGame) {
+          const target = actionTargets[actionFocusIndex] ?? 'play';
+          if (target === 'play') {
+            if (activeGame.installed) {
+              komaSound.playLaunch();
+              onLaunchGame(activeGame);
+            } else {
+              komaSound.playConfirm();
+              onInstallGame(activeGame);
+            }
+          } else if (target === 'more') {
+            komaSound.playConfirm();
+            setActiveOverlay('detail');
+          } else if (target === 'sessions') {
+            komaSound.playConfirm();
+            setActiveOverlay('sessions');
+          } else if (target === 'achievements') {
+            komaSound.playConfirm();
+            setActiveOverlay('achievements');
+          }
+        }
+        return;
+      }
+
+      // 4. CAROUSEL ZONE (Default — Back button intentionally stays in Console Mode!)
       if (action === 'LEFT') {
         setFocusedIndex((i) => {
           const next = Math.max(0, i - 1);
@@ -222,45 +512,42 @@ export function FullscreenTV({
           if (next !== i) komaSound.playNavTick();
           return next;
         });
-      } else if (action === 'TAB_PREV') {
-        komaSound.playTabSwitch();
-        setActiveTab((cur) => {
-          const idx = TV_TAB_IDS.indexOf(cur);
-          return TV_TAB_IDS[(idx - 1 + TV_TAB_IDS.length) % TV_TAB_IDS.length];
-        });
-      } else if (action === 'TAB_NEXT' || action === 'FILTER') {
-        komaSound.playTabSwitch();
-        setActiveTab((cur) => {
-          const idx = TV_TAB_IDS.indexOf(cur);
-          return TV_TAB_IDS[(idx + 1) % TV_TAB_IDS.length];
-        });
-      } else if (action === 'CONFIRM' && activeGame) {
-        komaSound.playLaunch();
-        if (activeGame.installed) onLaunchGame(activeGame);
-        else onInstallGame(activeGame);
-      } else if (action === 'DETAILS' && activeGame) {
-        komaSound.playConfirm();
-        setDetailOverlayOpen(true);
-      } else if (action === 'BACK' || action === 'TOGGLE_MODE') {
-        komaSound.playBack();
-        onExitTvMode();
+      } else if (action === 'UP') {
+        komaSound.playNavTick();
+        setHeaderFocusIndex(0);
+        setFocusZone('header');
+      } else if (action === 'DOWN' || action === 'CONFIRM') {
+        komaSound.playNavTick();
+        setActionFocusIndex(0);
+        setFocusZone('actions');
       }
     },
     [
-      detailOverlayOpen,
+      inputSuspended,
+      activeOverlay,
+      guideMenuItems,
+      guideFocusIndex,
+      executeGuideAction,
+      focusZone,
+      headerFocusIndex,
+      headerItemsCount,
+      actionFocusIndex,
+      actionTargets,
       filteredGames.length,
       activeGame,
       onLaunchGame,
       onInstallGame,
       onToggleFavorite,
       onExitTvMode,
+      onOpenSettings,
     ]
   );
 
-  const gamepad = useGamepad(handleAction, true);
+  const gamepad = useGamepad(handleAction, !inputSuspended);
 
   // Full keyboard navigation mirror for couch / desktop testing
   useEffect(() => {
+    if (inputSuspended) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -268,12 +555,24 @@ export function FullscreenTV({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         handleAction('RIGHT');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        handleAction('UP');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        handleAction('DOWN');
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         handleAction('CONFIRM');
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        handleAction('BACK');
+        if (activeOverlay) {
+          handleAction('BACK');
+        } else if (focusZone !== 'carousel') {
+          handleAction('BACK');
+        } else {
+          handleAction('TOGGLE_MODE');
+        }
       } else if (e.key === 'q' || e.key === 'Q') {
         handleAction('TAB_PREV');
       } else if (e.key === 'e' || e.key === 'E') {
@@ -286,7 +585,7 @@ export function FullscreenTV({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleAction]);
+  }, [handleAction, inputSuspended]);
 
   if (!activeGame) return null;
 
@@ -294,67 +593,77 @@ export function FullscreenTV({
   const isRunning = Boolean(activeSession);
   const liveElapsedSeconds = activeSession?.elapsedSeconds ?? 0;
   const livePending = activeSession?.pendingLaunch ?? false;
-  const steamAch = activeGame.platform === 'steam' ? activeGame.steamAchievements : undefined;
+  const steamAch = activeSteamAch;
+
+  const focusedActionTarget: TvActionTarget | null =
+    focusZone === 'actions' ? (actionTargets[actionFocusIndex] ?? 'play') : null;
+  const topRightFocusedTarget: 'mode' | 'profile' | null =
+    focusZone === 'header'
+      ? headerFocusIndex === 0
+        ? 'mode'
+        : 'profile'
+      : null;
 
   return (
-    <div className="relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#07080B] select-none">
-      {/* Full-Bleed Crossfading Official 4K Hero Backdrop — Snappy PS5 Cinematic Dissolve */}
-      <AnimatePresence mode="sync">
-        <motion.div
-          key={activeGame.id}
-          initial={{ opacity: 0, scale: 1.025 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{
-            opacity: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
-            scale: { duration: 0.72, ease: [0.16, 1, 0.3, 1] },
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#07080B] select-none">
+      {/* Double-Buffered 4K Hero Backdrop — max 2 GPU layers, decoded before reveal, ZERO black tile artifacts */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#07080B]">
+        {heroPrevUrl && (
+          <img
+            src={heroPrevUrl}
+            alt=""
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+        )}
+        {heroCurrUrl && (
+          <img
+            key={heroCurrUrl}
+            src={heroCurrUrl}
+            alt=""
+            decoding="async"
+            className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-220 ease-out ${
+              heroCurrReady ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(7,8,11,0.7) 0%, rgba(7,8,11,0.22) 32%, rgba(7,8,11,0.82) 78%, rgba(7,8,11,0.97) 100%)',
           }}
-          className="pointer-events-none absolute inset-0"
-        >
-          {(activeGame.heroUrl || activeGame.coverUrl) && (
-            <img
-              src={activeGame.heroUrl || activeGame.coverUrl}
-              alt=""
-              className="h-full w-full object-cover object-center"
-            />
-          )}
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(7,8,11,0.7) 0%, rgba(7,8,11,0.22) 32%, rgba(7,8,11,0.82) 78%, rgba(7,8,11,0.97) 100%)',
-            }}
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                'linear-gradient(90deg, rgba(7,8,11,0.75) 0%, rgba(7,8,11,0.18) 55%, rgba(7,8,11,0.35) 100%)',
-            }}
-          />
-        </motion.div>
-      </AnimatePresence>
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(7,8,11,0.75) 0%, rgba(7,8,11,0.18) 55%, rgba(7,8,11,0.35) 100%)',
+          }}
+        />
+      </div>
 
-      {/* 1. TOP 10-FOOT TYPOGRAPHIC NAV BAR — sits above (z-20) so card glow bleeds seamlessly behind it */}
-      <header className="relative z-20 flex items-center justify-between px-12 pt-9 xl:px-16 xl:pt-12">
-        <nav className="flex items-center gap-12 xl:gap-16">
+      {/* 1. TOP 10-FOOT TYPOGRAPHIC NAV BAR — tabs switched via LB/RB, fixed height so zero layout jump */}
+      <header className="relative z-20 flex h-[96px] shrink-0 items-center justify-between px-12 pt-8 xl:h-[112px] xl:px-16 xl:pt-10">
+        <nav className="flex items-center gap-10 xl:gap-14">
           {tvTabs.map((tab) => {
             const active = tab.id === activeTab;
             return (
-              <button
+              <span
                 key={tab.id}
                 onClick={() => {
                   komaSound.playTabSwitch();
                   setActiveTab(tab.id);
+                  setFocusZone('carousel');
                 }}
-                className={`cursor-pointer transition-all duration-200 ${
+                className={`flex h-[52px] cursor-pointer items-center transition-colors duration-200 xl:h-[60px] ${
                   active
-                    ? 'text-[34px] font-semibold text-white/95 xl:text-[42px]'
-                    : 'text-[28px] font-normal text-white/31 hover:text-white/65 xl:text-[34px]'
+                    ? 'text-[32px] font-semibold text-white/95 xl:text-[38px]'
+                    : 'text-[26px] font-normal text-white/35 hover:text-white/70 xl:text-[32px]'
                 }`}
               >
                 {tab.label}
-              </button>
+              </span>
             );
           })}
         </nav>
@@ -368,40 +677,41 @@ export function FullscreenTV({
           avatarPosition={avatarPosition}
           displayName={displayName}
           clock24h={clock24h}
+          focusedTarget={topRightFocusedTarget}
           onToggleMode={onExitTvMode}
           onOpenSettings={onOpenSettings}
         />
       </header>
 
-      {/* 2. PS5-STYLE TOP 2:3 HORIZONTAL CAROUSEL — generous top bleed (-mt-24 pt-28) behind z-20 header so Ambilight & PS5 halo never clip */}
-      <div className="relative z-10">
+      {/* 2. PS5-STYLE TOP 2:3 HORIZONTAL CAROUSEL — generous breathing room below top nav bar, rock-solid Y position */}
+      <div className="relative z-10 shrink-0">
         <div
           ref={trackRef}
-          className="-mt-[96px] -mb-16 flex items-start gap-6 overflow-x-auto pt-[112px] pb-24 pl-12 pr-[65vw] [scrollbar-width:none] xl:-mt-[104px] xl:pt-[124px] xl:pl-16 [&::-webkit-scrollbar]:hidden"
+          className="-mt-[68px] -mb-12 flex items-start gap-6 overflow-x-auto pt-[124px] pb-20 pl-12 pr-[65vw] [scrollbar-width:none] xl:-mt-[72px] xl:pt-[144px] xl:pl-16 [&::-webkit-scrollbar]:hidden"
         >
           {filteredGames.map((game, idx) => {
             const isFocused = idx === focusedIndex;
+            const cardActive = isFocused && focusZone === 'carousel';
             return (
               <div key={game.id} className="relative shrink-0">
                 <GameCoverCard
                   game={game}
-                  focused={isFocused}
+                  focused={cardActive}
                   size={isFocused ? 'tv-focused' : 'tv-default'}
                   onClick={() => {
                     if (idx !== focusedIndex) komaSound.playNavTick();
                     setFocusedIndex(idx);
+                    setFocusZone('carousel');
                   }}
                 />
                 {isFocused && (
-                  <motion.div
-                    key={`title-${activeGame.id}`}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                    className="pointer-events-none absolute bottom-[14px] left-[calc(100%+24px)] z-20 whitespace-nowrap text-[30px] leading-tight font-normal tracking-tight text-white/95 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] xl:bottom-[18px] xl:text-[38px]"
+                  <div
+                    className={`pointer-events-none absolute bottom-[14px] left-[calc(100%+24px)] z-20 whitespace-nowrap text-[30px] leading-tight font-normal tracking-tight drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] transition-opacity duration-200 xl:bottom-[18px] xl:text-[38px] ${
+                      focusZone === 'carousel' ? 'text-white/95 opacity-100' : 'text-white/65 opacity-80'
+                    }`}
                   >
                     {activeGame.title}
-                  </motion.div>
+                  </div>
                 )}
               </div>
             );
@@ -409,41 +719,51 @@ export function FullscreenTV({
         </div>
       </div>
 
-      {/* 3. LOWER HERO IDENTITY + LARGE 10-FOOT ACTION PILLS + RIGHT STATS */}
+      {/* 3. LOWER HERO IDENTITY + LARGE 10-FOOT ACTION PILLS + CLICKABLE RIGHT STATS */}
       <div className="relative z-10 mt-auto flex flex-col gap-6 px-12 pb-6 xl:px-16 xl:pb-8">
         <motion.div
           key={`tv-lower-${activeGame.id}`}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           className="flex flex-wrap items-end justify-between gap-8"
         >
             <div className="flex flex-col gap-7 xl:gap-8">
-              {logoOk && activeGame.logoUrl ? (
-                <img
-                  src={activeGame.logoUrl}
-                  alt={activeGame.title}
-                  onError={() => setLogoOk(false)}
-                  className="h-[128px] w-auto max-w-[580px] object-contain object-left drop-shadow-[0_12px_32px_rgba(0,0,0,0.75)] xl:h-[152px] xl:max-w-[680px] 2xl:h-[176px] 2xl:max-w-[780px]"
-                />
-              ) : (
-                <h1 className="text-5xl font-extrabold tracking-tight text-white xl:text-6xl 2xl:text-7xl">
-                  {activeGame.title}
-                </h1>
-              )}
+              <div className="flex h-[128px] items-end xl:h-[152px] 2xl:h-[176px]">
+                {logoOk && activeGame.logoUrl ? (
+                  <img
+                    src={activeGame.logoUrl}
+                    alt={activeGame.title}
+                    onError={() => setLogoOk(false)}
+                    className="max-h-full w-auto max-w-[580px] object-contain object-left drop-shadow-[0_12px_32px_rgba(0,0,0,0.75)] xl:max-w-[680px] 2xl:max-w-[780px]"
+                  />
+                ) : (
+                  <h1 className="text-5xl font-extrabold tracking-tight text-white xl:text-6xl 2xl:text-7xl">
+                    {activeGame.title}
+                  </h1>
+                )}
+              </div>
 
               <div className="flex items-center gap-4 xl:gap-5">
                 {activeGame.installed ? (
                   <button
                     type="button"
+                    onMouseEnter={() => {
+                      setFocusZone('actions');
+                      setActionFocusIndex(0);
+                    }}
                     onClick={() => {
                       komaSound.playLaunch();
                       onLaunchGame(activeGame);
                     }}
-                    className={`koma-ps5-btn flex h-[82px] min-w-[330px] cursor-pointer items-center justify-center rounded-full px-14 text-[30px] font-semibold backdrop-blur-2xl xl:h-[96px] xl:min-w-[400px] xl:text-[36px] ${
+                    className={`flex h-[82px] min-w-[330px] cursor-pointer items-center justify-center rounded-full px-14 text-[30px] font-semibold backdrop-blur-2xl transition-colors duration-150 xl:h-[96px] xl:min-w-[400px] xl:text-[36px] ${
                       isRunning
-                        ? 'bg-[#4ADE80] text-[#07080B]'
-                        : 'bg-white/[0.06] text-white/95 hover:bg-white/[0.15]'
+                        ? focusedActionTarget === 'play'
+                          ? 'bg-white text-[#07080B]'
+                          : 'bg-[#4ADE80] text-[#07080B] hover:bg-white'
+                        : focusedActionTarget === 'play'
+                          ? 'bg-white text-[#07080B]'
+                          : 'bg-white/[0.07] text-white/95 hover:bg-white hover:text-[#07080B]'
                     }`}
                   >
                     {isRunning
@@ -455,11 +775,19 @@ export function FullscreenTV({
                 ) : (
                   <button
                     type="button"
+                    onMouseEnter={() => {
+                      setFocusZone('actions');
+                      setActionFocusIndex(0);
+                    }}
                     onClick={() => {
                       komaSound.playConfirm();
                       onInstallGame(activeGame);
                     }}
-                    className="koma-ps5-btn flex h-[82px] min-w-[330px] cursor-pointer items-center justify-center gap-4 rounded-full bg-white/[0.06] px-14 text-[30px] font-semibold text-white/95 backdrop-blur-2xl hover:bg-white/[0.15] xl:h-[96px] xl:min-w-[400px] xl:text-[36px]"
+                    className={`flex h-[82px] min-w-[330px] cursor-pointer items-center justify-center gap-4 rounded-full px-14 text-[30px] font-semibold backdrop-blur-2xl transition-colors duration-150 xl:h-[96px] xl:min-w-[400px] xl:text-[36px] ${
+                      focusedActionTarget === 'play'
+                        ? 'bg-white text-[#07080B]'
+                        : 'bg-white/[0.07] text-white/95 hover:bg-white hover:text-[#07080B]'
+                    }`}
                   >
                     <DownloadIcon size={28} />
                     <span>{t.install}</span>
@@ -468,12 +796,20 @@ export function FullscreenTV({
 
                 <button
                   type="button"
+                  onMouseEnter={() => {
+                    setFocusZone('actions');
+                    setActionFocusIndex(1);
+                  }}
                   onClick={() => {
                     komaSound.playConfirm();
-                    setDetailOverlayOpen(true);
+                    setActiveOverlay('detail');
                   }}
                   title={t.promptDetails}
-                  className="koma-ps5-btn flex h-[82px] w-[82px] cursor-pointer items-center justify-center rounded-full bg-white/[0.06] text-white/95 backdrop-blur-2xl hover:bg-white/[0.15] xl:h-[96px] xl:w-[96px]"
+                  className={`flex h-[82px] w-[82px] cursor-pointer items-center justify-center rounded-full backdrop-blur-2xl transition-colors duration-150 xl:h-[96px] xl:w-[96px] ${
+                    focusedActionTarget === 'more'
+                      ? 'bg-white text-[#07080B]'
+                      : 'bg-white/[0.07] text-white/95 hover:bg-white hover:text-[#07080B]'
+                  }`}
                 >
                   <MoreIcon size={28} />
                 </button>
@@ -481,36 +817,90 @@ export function FullscreenTV({
             </div>
 
             <div className="flex items-center gap-5 xl:gap-6">
-              <div className="flex h-[74px] items-center gap-4 rounded-[20px] bg-white/[0.045] px-7 text-[21px] backdrop-blur-2xl xl:h-[84px] xl:px-8 xl:text-[24px]">
-                <ClockFilledIcon size={26} className="text-white/95" />
-                <span className="font-medium text-white/72">{t.played}</span>
-                <span className="font-bold tracking-[-0.03em] text-white/95">
+              <button
+                type="button"
+                onMouseEnter={() => {
+                  setFocusZone('actions');
+                  setActionFocusIndex(2);
+                }}
+                onClick={() => {
+                  komaSound.playConfirm();
+                  setActiveOverlay('sessions');
+                }}
+                className={`flex h-[74px] cursor-pointer items-center gap-4 rounded-[20px] px-7 text-[21px] backdrop-blur-2xl transition-colors duration-150 xl:h-[84px] xl:px-8 xl:text-[24px] ${
+                  focusedActionTarget === 'sessions'
+                    ? 'bg-white text-[#07080B]'
+                    : 'bg-white/[0.05] text-white/95 hover:bg-white hover:text-[#07080B]'
+                }`}
+              >
+                <ClockFilledIcon size={26} />
+                <span className={focusedActionTarget === 'sessions' ? 'font-semibold text-[#07080B]/70' : 'font-medium opacity-72'}>
+                  {t.played}
+                </span>
+                <span className="font-bold tracking-[-0.03em]">
                   {formatHours(activeGame.playtimeHours)}
                 </span>
-              </div>
+              </button>
 
-              {activeGame.platform === 'steam' && steamAch && steamAch.totalCount > 0 && (
-                <div className="flex h-[74px] items-center gap-4 rounded-[20px] bg-white/[0.045] px-7 text-[21px] backdrop-blur-2xl xl:h-[84px] xl:px-8 xl:text-[24px]">
-                  <AchievementIcon size={25} className="text-white/95" />
-                  <span className="font-medium text-white/72">{t.progression}</span>
-                  <span className="font-bold tracking-[-0.03em] text-white/95">
+              {hasProgressCard && steamAch && (
+                <button
+                  type="button"
+                  onMouseEnter={() => {
+                    setFocusZone('actions');
+                    setActionFocusIndex(3);
+                  }}
+                  onClick={() => {
+                    komaSound.playConfirm();
+                    setActiveOverlay('achievements');
+                  }}
+                  className={`flex h-[74px] cursor-pointer items-center gap-4 rounded-[20px] px-7 text-[21px] backdrop-blur-2xl transition-colors duration-150 xl:h-[84px] xl:px-8 xl:text-[24px] ${
+                    focusedActionTarget === 'achievements'
+                      ? 'bg-white text-[#07080B]'
+                      : 'bg-white/[0.05] text-white/95 hover:bg-white hover:text-[#07080B]'
+                  }`}
+                >
+                  <AchievementIcon size={25} />
+                  <span className={focusedActionTarget === 'achievements' ? 'font-semibold text-[#07080B]/70' : 'font-medium opacity-72'}>
+                    {t.progression}
+                  </span>
+                  <span className="font-bold tracking-[-0.03em]">
                     {`${steamAch.unlockedCount}/${steamAch.totalCount}`}
                   </span>
-                </div>
+                </button>
               )}
             </div>
           </motion.div>
       </div>
 
       {/* 4. BOTTOM GAMEPAD PROMPTS BAR */}
-      <footer className="relative z-10 flex h-[70px] items-center justify-between px-12 pb-2 xl:h-[78px] xl:px-16">
+      <footer className="relative z-10 flex h-[70px] shrink-0 items-center justify-between px-12 pb-2 xl:h-[78px] xl:px-16">
         <div className="flex items-center gap-9 text-[16px] font-semibold text-white/90 xl:gap-11 xl:text-[18px]">
           <div className="flex items-center gap-3">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#DFF7EE] text-sm font-bold text-[#07080B]">
               A
             </span>
-            <span>{activeGame.installed ? t.promptLaunch : t.promptInstall}</span>
+            <span>
+              {focusZone === 'carousel'
+                ? isFr
+                  ? 'Sélectionner'
+                  : 'Select'
+                : focusZone === 'actions' && focusedActionTarget === 'play'
+                  ? activeGame.installed
+                    ? t.promptLaunch
+                    : t.promptInstall
+                  : isFr
+                    ? 'Ouvrir'
+                    : 'Open'}
+            </span>
           </div>
+          {focusZone !== 'carousel' && (
+            <div className="flex items-center gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#222632] text-sm font-bold text-white/95">
+                B
+              </span>
+              <span>{isFr ? 'Retour aux jeux' : 'Back to games'}</span>
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#222632] text-sm font-bold text-white/95">
               Y
@@ -518,7 +908,7 @@ export function FullscreenTV({
             <span>{t.promptDetails}</span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#222632] px-3 text-sm font-bold text-white/95">
+            <span className="flex h-8 items-center justify-center rounded-full bg-[#222632] px-3 text-sm font-bold text-white/95">
               LB/RB
             </span>
             <span>{t.promptSwitchView}</span>
@@ -526,22 +916,25 @@ export function FullscreenTV({
         </div>
 
         <button
+          type="button"
           onClick={() => {
-            komaSound.playBack();
-            onExitTvMode();
+            komaSound.playConfirm();
+            setConfirmShutdown(false);
+            setGuideFocusIndex(0);
+            setActiveOverlay('guide');
           }}
           className="flex cursor-pointer items-center gap-3 text-[16px] font-semibold text-white/90 transition hover:text-white xl:text-[18px]"
         >
           <span className="rounded-full bg-[#222632] px-3.5 py-1 text-xs font-bold tracking-wider text-[#DFF7EE]">
-            XBOX / ESC
+            GUIDE / ESC
           </span>
-          <span>{t.promptToggleMode}</span>
+          <span>{isFr ? 'Menu alimentation' : 'Power menu'}</span>
         </button>
       </footer>
 
-      {/* 5. AUTONOMOUS 10-FOOT PS5 DETAIL OVERLAY (Y / ...) */}
+      {/* 5. AUTONOMOUS 10-FOOT OVERLAYS (Detail / Recent Sessions / Achievements) */}
       <AnimatePresence>
-        {detailOverlayOpen && (() => {
+        {activeOverlay === 'detail' && (() => {
           const effAch = activeGame.platform === 'steam' ? (overlayAch ?? steamAch) : undefined;
           const effBg = overlayBackloggd ?? activeGame.backloggd;
           const effHltb =
@@ -572,11 +965,12 @@ export function FullscreenTV({
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
               onClick={() => {
                 komaSound.playBack();
-                setDetailOverlayOpen(false);
+                setActiveOverlay(null);
               }}
               className="fixed inset-0 z-40 flex items-end justify-center bg-[#07080B]/78 p-10 backdrop-blur-xl xl:p-14"
             >
               <motion.div
+                ref={overlayScrollRef}
                 initial={{ opacity: 0, y: 28, scale: 0.985 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 18, scale: 0.985 }}
@@ -655,7 +1049,7 @@ export function FullscreenTV({
                       type="button"
                       onClick={() => {
                         komaSound.playConfirm();
-                        setDetailOverlayOpen(false);
+                        setActiveOverlay(null);
                         onOpenDesktopDetail(activeGame);
                       }}
                       className="koma-ps5-btn flex h-[56px] cursor-pointer items-center rounded-full bg-white/[0.07] px-6 text-sm font-semibold text-white/85 hover:bg-white/[0.15] hover:text-white"
@@ -667,7 +1061,7 @@ export function FullscreenTV({
                       type="button"
                       onClick={() => {
                         komaSound.playBack();
-                        setDetailOverlayOpen(false);
+                        setActiveOverlay(null);
                       }}
                       title={t.tvCloseOverlay}
                       className="koma-ps5-btn flex h-[56px] w-[56px] cursor-pointer items-center justify-center rounded-full bg-white/[0.07] text-white/80 hover:bg-white/[0.15] hover:text-white"
@@ -883,6 +1277,315 @@ export function FullscreenTV({
             </motion.div>
           );
         })()}
+
+        {/* 5B. 10-FOOT RECENT SESSIONS OVERLAY (from "Joué X h" card) */}
+        {activeOverlay === 'sessions' && (
+          <motion.div
+            key="tv-sessions-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => {
+              komaSound.playBack();
+              setActiveOverlay(null);
+            }}
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#07080B]/80 p-10 backdrop-blur-xl xl:p-14"
+          >
+            <motion.div
+              ref={overlayScrollRef}
+              initial={{ opacity: 0, y: 24, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.985 }}
+              transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[82vh] w-full max-w-[920px] flex-col gap-6 overflow-y-auto rounded-[32px] bg-[#101218]/95 p-9 shadow-[0_36px_100px_rgba(0,0,0,0.9)] backdrop-blur-3xl xl:p-11"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.07] text-white/95">
+                    <ClockFilledIcon size={26} />
+                  </div>
+                  <div>
+                    <h2 className="text-3xl font-extrabold tracking-tight text-white/95 xl:text-4xl">
+                      {isFr ? 'Dernières sessions' : 'Recent sessions'}
+                    </h2>
+                    <div className="mt-1 text-base text-white/55">{activeGame.title}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    komaSound.playBack();
+                    setActiveOverlay(null);
+                  }}
+                  title={t.tvCloseOverlay}
+                  className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white/[0.07] text-white/80 transition hover:bg-white hover:text-[#07080B]"
+                >
+                  <WinCloseIcon />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4">
+                <div className="rounded-[20px] bg-white/[0.04] p-5">
+                  <div className="text-xs font-semibold text-white/45">
+                    {isFr ? 'Temps total' : 'Total time'}
+                  </div>
+                  <div className="mt-1.5 text-3xl font-bold text-white/95">
+                    {formatHours(activeGame.playtimeHours)}
+                  </div>
+                </div>
+                <div className="rounded-[20px] bg-white/[0.04] p-5">
+                  <div className="text-xs font-semibold text-white/45">{t.avgSession}</div>
+                  <div className="mt-1.5 text-3xl font-bold text-white/95">
+                    {activeGame.avgSessionMinutes > 0
+                      ? formatDurationMinutes(activeGame.avgSessionMinutes)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded-[20px] bg-white/[0.04] p-5">
+                  <div className="text-xs font-semibold text-white/45">
+                    {isFr ? 'Sessions enregistrées' : 'Recorded sessions'}
+                  </div>
+                  <div className="mt-1.5 text-3xl font-bold text-white/95">
+                    {activeGame.sessions.length}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {activeGame.sessions.length > 0 ? (
+                  activeGame.sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between rounded-[16px] bg-white/[0.045] px-5 py-4 text-base"
+                    >
+                      <span className="font-medium text-white/80">
+                        {s.dateLabel} • {s.timeRange}
+                      </span>
+                      <span className="font-bold text-white/95">
+                        {formatDurationMinutes(s.durationMinutes)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="rounded-[18px] bg-white/[0.035] px-6 py-10 text-center text-base text-white/45">
+                    {t.noSessionsYet}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-6 pt-1 text-sm font-semibold text-white/60">
+                <span className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.1] text-xs font-bold text-white">
+                    B
+                  </span>
+                  {t.tvCloseOverlay}
+                </span>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {/* 5C. 10-FOOT ACHIEVEMENTS OVERLAY (from "Progression X/Y" card) */}
+        {activeOverlay === 'achievements' && (() => {
+          const effAch = overlayAch ?? steamAch;
+          const pct =
+            effAch && effAch.totalCount > 0
+              ? Math.round((effAch.unlockedCount / effAch.totalCount) * 100)
+              : 0;
+          const is100 = Boolean(
+            effAch && effAch.totalCount > 0 && effAch.unlockedCount >= effAch.totalCount
+          );
+
+          return (
+            <motion.div
+              key="tv-achievements-overlay"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              onClick={() => {
+                komaSound.playBack();
+                setActiveOverlay(null);
+              }}
+              className="fixed inset-0 z-40 flex items-center justify-center bg-[#07080B]/80 p-10 backdrop-blur-xl xl:p-14"
+            >
+              <motion.div
+                ref={overlayScrollRef}
+                initial={{ opacity: 0, y: 24, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 16, scale: 0.985 }}
+                transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[84vh] w-full max-w-[1080px] flex-col gap-6 overflow-y-auto rounded-[32px] bg-[#101218]/95 p-9 shadow-[0_36px_100px_rgba(0,0,0,0.9)] backdrop-blur-3xl xl:p-11"
+              >
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.07] text-white/95">
+                      <AchievementIcon size={26} />
+                    </div>
+                    <div>
+                      <h2 className="text-3xl font-extrabold tracking-tight text-white/95 xl:text-4xl">
+                        {t.achievements}
+                      </h2>
+                      <div className="mt-1 text-base text-white/55">{activeGame.title}</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      komaSound.playBack();
+                      setActiveOverlay(null);
+                    }}
+                    title={t.tvCloseOverlay}
+                    className="flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-white/[0.07] text-white/80 transition hover:bg-white hover:text-[#07080B]"
+                  >
+                    <WinCloseIcon />
+                  </button>
+                </div>
+
+                {effAch && (
+                  <div className="rounded-[22px] bg-white/[0.04] p-6">
+                    <div className="mb-3 flex items-center justify-between text-base font-semibold">
+                      <span className={is100 ? 'text-koma-gold' : 'text-white/80'}>
+                        {effAch.unlockedCount} / {effAch.totalCount} {isFr ? 'débloqués' : 'unlocked'}
+                      </span>
+                      <span className={is100 ? 'text-koma-gold' : 'text-koma-accent'}>
+                        {pct}%
+                      </span>
+                    </div>
+                    <div className="h-[8px] overflow-hidden rounded-full bg-white/[0.09]">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${pct}%`, background: 'var(--koma-gradient)' }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {effAch && effAch.items.length > 0 ? (
+                    effAch.items.map((ach) => (
+                      <div
+                        key={ach.id}
+                        className={`flex items-center gap-4 rounded-[18px] bg-white/[0.04] p-4 ${
+                          ach.unlocked ? 'opacity-100' : 'opacity-45'
+                        }`}
+                      >
+                        <img
+                          src={ach.unlocked ? ach.iconUrl : (ach.lockedIconUrl || ach.iconUrl)}
+                          alt=""
+                          className="h-12 w-12 shrink-0 rounded-[10px] object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-base font-semibold text-white/95">
+                            {ach.name}
+                          </div>
+                          <div className="truncate text-xs text-white/50">
+                            {ach.description ||
+                              (ach.unlocked ? (ach.unlockedAt ?? t.steamAchievement) : t.lockedAchievement)}
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-xs font-semibold text-koma-accent">
+                          {ach.globalRarityPercent}%
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="col-span-full rounded-[18px] bg-white/[0.035] px-6 py-10 text-center text-base text-white/45">
+                      {isFr ? 'Chargement des succès Steam…' : 'Loading Steam achievements…'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-6 pt-1 text-sm font-semibold text-white/60">
+                  <span className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.1] text-xs font-bold text-white">
+                      B
+                    </span>
+                    {t.tvCloseOverlay}
+                  </span>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
+        {/* 5D. 10-FOOT GUIDE / POWER MENU OVERLAY (Xbox / PS Guide button while in Console Mode) */}
+        {activeOverlay === 'guide' && (
+          <motion.div
+            key="tv-guide-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            onClick={() => {
+              komaSound.playBack();
+              setConfirmShutdown(false);
+              setActiveOverlay(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080B]/72 p-10 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 8 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex w-full max-w-[540px] flex-col gap-3.5 rounded-[32px] bg-[#11131B]/95 p-8 shadow-[0_32px_90px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+            >
+              <div className="mb-2 px-2">
+                <div className="text-2xl font-bold tracking-tight text-white/95 xl:text-3xl">
+                  AXON
+                </div>
+                <div className="mt-1 text-sm text-white/50">
+                  {isFr ? 'Menu rapide et alimentation' : 'Quick menu and power'}
+                </div>
+              </div>
+
+              {guideMenuItems.map((item, idx) => {
+                const focused = guideFocusIndex === idx;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onMouseEnter={() => {
+                      setGuideFocusIndex(idx);
+                      if (item.id !== 'shutdown') setConfirmShutdown(false);
+                    }}
+                    onClick={() => executeGuideAction(item.id)}
+                    className={`flex h-[68px] w-full cursor-pointer items-center justify-between rounded-full px-7 text-left text-[20px] font-semibold transition-colors duration-150 xl:h-[74px] xl:text-[22px] ${
+                      focused
+                        ? item.danger && confirmShutdown
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-white text-[#07080B]'
+                        : item.danger
+                          ? 'bg-white/[0.05] text-rose-300 hover:bg-white hover:text-[#07080B]'
+                          : 'bg-white/[0.06] text-white/90 hover:bg-white hover:text-[#07080B]'
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+
+              <div className="mt-2 flex items-center justify-between px-2 text-sm font-semibold text-white/55">
+                <span className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.12] text-xs font-bold text-white">
+                    A
+                  </span>
+                  {isFr ? 'Valider' : 'Confirm'}
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/[0.12] text-xs font-bold text-white">
+                    B
+                  </span>
+                  {isFr ? 'Fermer' : 'Close'}
+                </span>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );

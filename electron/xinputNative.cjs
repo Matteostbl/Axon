@@ -111,11 +111,27 @@ class NativeXInputMonitor {
     if (process.platform !== 'win32') return;
     try {
       const xinput = koffi.load('xinput1_4.dll');
-      // Try undocumented ordinal #100 (XInputGetStateEx — includes Xbox Guide button!)
+      // Resolve undocumented ordinal #100 (XInputGetStateEx — includes Xbox Guide button 0x0400!)
+      // koffi does not accept '#100' string lookup, so resolve via kernel32 GetProcAddress(hMod, 100).
       try {
-        this.xinputGetState = xinput.func('#100', 'uint32', ['uint32', koffi.out(koffi.pointer(XINPUT_STATE))]);
+        const kernel32 = koffi.load('kernel32.dll');
+        const LoadLibraryW = kernel32.func('LoadLibraryW', 'void *', ['str16']);
+        const GetProcAddressOrd = kernel32.func('GetProcAddress', 'void *', ['void *', 'uintptr_t']);
+        const hMod = LoadLibraryW('xinput1_4.dll');
+        const pOrdinal100 = hMod ? GetProcAddressOrd(hMod, 100) : null;
+        if (pOrdinal100) {
+          const XInputGetStateExProto = koffi.proto(
+            'uint32 XInputGetStateEx(uint32 dwUserIndex, _Out_ XINPUT_STATE *pState)'
+          );
+          this.xinputGetState = koffi.decode(pOrdinal100, XInputGetStateExProto);
+          this.hasGuideSupport = true;
+        }
       } catch {
+        this.xinputGetState = null;
+      }
+      if (!this.xinputGetState) {
         this.xinputGetState = xinput.func('XInputGetState', 'uint32', ['uint32', koffi.out(koffi.pointer(XINPUT_STATE))]);
+        this.hasGuideSupport = false;
       }
       try {
         this.xinputGetBattery = xinput.func('XInputGetBatteryInformation', 'uint32', [
@@ -388,11 +404,11 @@ class NativeXInputMonitor {
 
     let nextMs;
     if (!anyConnected) {
-      nextMs = mode === 'GAMING' ? 3500 : mode === 'BG' ? 2500 : 1400;
+      nextMs = mode === 'GAMING' ? 2500 : mode === 'BG' ? 1800 : 1200;
     } else if (mode === 'GAMING') {
-      nextMs = 320;
+      nextMs = 90;
     } else if (mode === 'BG') {
-      nextMs = 160;
+      nextMs = 60;
     } else {
       nextMs = 30;
     }

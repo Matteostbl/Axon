@@ -119,6 +119,7 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [uiPrefs, setUiPrefs] = useState<PersistedUiPrefs>(() => loadPersistedUiPrefs());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideMenuToggleSeq, setGuideMenuToggleSeq] = useState(0);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('profile');
   const [settingsFeedbackSubTab, setSettingsFeedbackSubTab] = useState<FeedbackSubTab>('features');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
@@ -496,7 +497,7 @@ export function App() {
     };
   }, [runFullRefresh]);
 
-  // Sync background Xbox Guide, System Tray, Eco-Mode & post-game reopen preferences to Electron main process
+  // Sync background Xbox/PS Guide, System Tray, Eco-Mode, Console Display & post-game reopen preferences to Electron main process
   useEffect(() => {
     if (window.komaWindow?.setBackgroundPrefs) {
       void window.komaWindow.setBackgroundPrefs({
@@ -504,6 +505,9 @@ export function App() {
         xboxGuideGlobal: settings.xboxGuideGlobal,
         ecoModeOnGameLaunch: settings.ecoModeOnGameLaunch,
         reopenAfterGameExit: settings.reopenAfterGameExit,
+        consoleDisplayId: settings.consoleDisplayId,
+        launchGamesOnConsoleDisplay: settings.launchGamesOnConsoleDisplay,
+        consoleAudioDeviceId: settings.consoleAudioDeviceId,
       });
     }
   }, [
@@ -511,6 +515,9 @@ export function App() {
     settings.xboxGuideGlobal,
     settings.ecoModeOnGameLaunch,
     settings.reopenAfterGameExit,
+    settings.consoleDisplayId,
+    settings.launchGamesOnConsoleDisplay,
+    settings.consoleAudioDeviceId,
   ]);
 
   // Listen to Electron automatic Power/Eco mode: pause CSS animations & purge decoded image cache while in-game or hidden!
@@ -845,10 +852,15 @@ export function App() {
     };
   }, [settings.language, showToast]);
 
-  // Global Xbox / Guide button IPC listener (works even when KOMA was in background!)
+  // Global Xbox / Guide button IPC listener (works even when AXON was in background!)
   useEffect(() => {
     if (!window.komaWindow?.onXboxGuide) return;
-    return window.komaWindow.onXboxGuide(({ forceTv }) => {
+    return window.komaWindow.onXboxGuide(({ forceTv, toggleGuideMenu }) => {
+      if (toggleGuideMenu) {
+        setSettingsOpen(false);
+        setGuideMenuToggleSeq((n) => n + 1);
+        return;
+      }
       setMode((cur) => {
         const next: AppMode = forceTv ? 'tv' : cur === 'tv' ? 'desktop' : 'tv';
         if (next === 'tv' && cur !== 'tv') {
@@ -1524,6 +1536,8 @@ export function App() {
                 }}
                 onExitTvMode={() => setMode('desktop')}
                 onOpenSettings={() => openSettingsAt('profile')}
+                inputSuspended={settingsOpen}
+                guideMenuToggleSeq={guideMenuToggleSeq}
               />
               </Suspense>
             </motion.div>
@@ -1652,14 +1666,15 @@ export function App() {
                         >
                           <button
                             type="button"
+                            title={t.navLibrary}
                             onClick={() => {
                               setDesktopView('library');
                               setLastMainView('library');
                             }}
-                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full px-4 text-[13.5px] font-semibold transition-colors ${
+                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full text-[13.5px] font-semibold transition-colors ${
                               desktopView === 'library'
-                                ? 'text-white'
-                                : 'text-white/60 hover:text-white/90'
+                                ? 'px-4 text-white'
+                                : 'px-3 text-white/60 hover:text-white/90 xl:px-4'
                             }`}
                           >
                             {desktopView === 'library' && (
@@ -1669,20 +1684,27 @@ export function App() {
                                 className="pointer-events-none absolute inset-0 rounded-full bg-white/[0.12]"
                               />
                             )}
-                            <GridIcon size={14} className="relative z-10" />
-                            <span className="relative z-10">{t.navLibrary}</span>
+                            <GridIcon size={14} className="relative z-10 shrink-0" />
+                            <span
+                              className={`relative z-10 ${
+                                desktopView === 'library' ? 'inline' : 'hidden xl:inline'
+                              }`}
+                            >
+                              {t.navLibrary}
+                            </span>
                           </button>
 
                           <button
                             type="button"
+                            title={t.navStats}
                             onClick={() => {
                               setDesktopView('stats');
                               setLastMainView('stats');
                             }}
-                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full px-4 text-[13.5px] font-semibold transition-colors ${
+                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full text-[13.5px] font-semibold transition-colors ${
                               desktopView === 'stats'
-                                ? 'text-white'
-                                : 'text-white/60 hover:text-white/90'
+                                ? 'px-4 text-white'
+                                : 'px-3 text-white/60 hover:text-white/90 xl:px-4'
                             }`}
                           >
                             {desktopView === 'stats' && (
@@ -1692,20 +1714,27 @@ export function App() {
                                 className="pointer-events-none absolute inset-0 rounded-full bg-white/[0.12]"
                               />
                             )}
-                            <BarChartIcon size={14} className="relative z-10" />
-                            <span className="relative z-10">{t.navStats}</span>
+                            <BarChartIcon size={14} className="relative z-10 shrink-0" />
+                            <span
+                              className={`relative z-10 ${
+                                desktopView === 'stats' ? 'inline' : 'hidden xl:inline'
+                              }`}
+                            >
+                              {t.navStats}
+                            </span>
                           </button>
 
                           <button
                             type="button"
+                            title={t.navPlanner}
                             onClick={() => {
                               setDesktopView('planner');
                               setLastMainView('planner');
                             }}
-                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full px-4 text-[13.5px] font-semibold transition-colors ${
+                            className={`relative flex h-[34px] cursor-pointer items-center gap-2 rounded-full text-[13.5px] font-semibold transition-colors ${
                               desktopView === 'planner'
-                                ? 'text-white'
-                                : 'text-white/60 hover:text-white/90'
+                                ? 'px-4 text-white'
+                                : 'px-3 text-white/60 hover:text-white/90 xl:px-4'
                             }`}
                           >
                             {desktopView === 'planner' && (
@@ -1715,8 +1744,14 @@ export function App() {
                                 className="pointer-events-none absolute inset-0 rounded-full bg-white/[0.12]"
                               />
                             )}
-                            <CalendarListIcon size={14} className="relative z-10" />
-                            <span className="relative z-10">{t.navPlanner}</span>
+                            <CalendarListIcon size={14} className="relative z-10 shrink-0" />
+                            <span
+                              className={`relative z-10 ${
+                                desktopView === 'planner' ? 'inline' : 'hidden xl:inline'
+                              }`}
+                            >
+                              {t.navPlanner}
+                            </span>
                           </button>
                         </motion.div>
                       )}

@@ -30,6 +30,9 @@ export interface AppSettings {
   clock24h: boolean;
   hideHltbOnMultiplayer: boolean;
   startupMode: 'desktop' | 'tv';
+  consoleDisplayId: string;
+  launchGamesOnConsoleDisplay: boolean;
+  consoleAudioDeviceId: string;
   launchAtLogin: boolean;
   startMinimized: boolean;
   xboxGuideGlobal: boolean;
@@ -62,6 +65,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   clock24h: true,
   hideHltbOnMultiplayer: true,
   startupMode: 'desktop',
+  consoleDisplayId: 'auto',
+  launchGamesOnConsoleDisplay: true,
+  consoleAudioDeviceId: 'auto',
   launchAtLogin: false,
   startMinimized: false,
   xboxGuideGlobal: true,

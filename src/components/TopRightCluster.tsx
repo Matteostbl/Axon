@@ -18,6 +18,7 @@ interface TopRightClusterProps {
   avatarPosition?: 'center' | 'top';
   displayName?: string;
   clock24h?: boolean;
+  focusedTarget?: 'mode' | 'profile' | null;
   onToggleMode: () => void;
   onOpenSettings: () => void;
 }
@@ -31,6 +32,7 @@ export function TopRightCluster({
   avatarPosition = 'top',
   displayName = 'Profil',
   clock24h = true,
+  focusedTarget = null,
   onToggleMode,
   onOpenSettings,
 }: TopRightClusterProps) {
@@ -61,21 +63,43 @@ export function TopRightCluster({
   };
 
   const isTv = mode === 'tv';
+  const isFr = t.play === 'Jouer';
   const hasAvatar = Boolean(avatarUrl && avatarUrl.trim());
   const initials = getAvatarInitials(displayName);
+  const modePillFocused = focusedTarget === 'mode';
+  const profileFocused = focusedTarget === 'profile';
+
+  const modePillLabel = isTv
+    ? isFr
+      ? 'Retour au mode fenêtré'
+      : 'Back to windowed mode'
+    : isFr
+      ? 'Mode plein écran'
+      : 'Fullscreen mode';
 
   return (
-    <div className={`koma-no-drag flex items-center ${isTv ? 'gap-[24px]' : 'gap-[14px]'}`}>
-      {/* Icon-only Circular Switch to Fullscreen TV — PS5 luminous halo */}
+    <div
+      className={`koma-no-drag flex shrink-0 items-center ${
+        isTv ? 'gap-[22px]' : 'gap-[10px] xl:gap-[14px]'
+      }`}
+    >
+      {/* Pill Switch between Windowed Desktop & Fullscreen Console — 100% rounded pill matching gamepad badge */}
       <button
         type="button"
         onClick={onToggleMode}
         title={mode === 'desktop' ? t.switchToTv : t.switchToDesktop}
-        className={`koma-ps5-btn flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/[0.05] text-white/90 hover:bg-white/[0.14] hover:text-white ${
-          isTv ? 'h-[48px] w-[48px] xl:h-[54px] xl:w-[54px]' : 'h-[38px] w-[38px]'
+        className={`flex shrink-0 cursor-pointer items-center justify-center rounded-full font-semibold transition-all duration-200 ${
+          isTv
+            ? 'h-[48px] gap-3 px-6 text-[17px] xl:h-[54px] xl:px-7 xl:text-[19px]'
+            : 'h-[38px] gap-2 px-4 text-[13.5px]'
+        } ${
+          modePillFocused
+            ? 'bg-white text-[#07080B]'
+            : 'bg-white/[0.06] text-white/90 hover:bg-white hover:text-[#07080B]'
         }`}
       >
-        <TvModeIcon size={isTv ? 22 : 17} />
+        <TvModeIcon size={isTv ? 20 : 16} />
+        <span className="whitespace-nowrap">{modePillLabel}</span>
       </button>
 
       {/* Gamepad Status Pill — only shown when a controller is actively connected */}
@@ -120,8 +144,12 @@ export function TopRightCluster({
               }
             : undefined
         }
-        className={`koma-ps5-btn flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-white/[0.08] ${
+        className={`koma-ps5-btn flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-white/[0.08] transition-all duration-200 ${
           isTv ? 'h-[50px] w-[50px] xl:h-[58px] xl:w-[58px]' : 'h-[40px] w-[40px]'
+        } ${
+          profileFocused
+            ? 'scale-105 ring-2 ring-white'
+            : ''
         }`}
       >
         {hasAvatar ? (

@@ -264,9 +264,9 @@ export const TRANSLATIONS = {
     activityWrappedHint: 'Toutes ces données journalières sont archivées automatiquement pour ton AXON Wrapped annuel.',
     tvOpenDesktop: 'Ouvrir en mode Bureau',
     tvCloseOverlay: 'Fermer (B / Échap)',
-    xboxGuideTitle: 'Bouton Xbox global (Mode TV)',
+    xboxGuideTitle: 'Bouton Guide Xbox / PlayStation (Mode Console)',
     xboxGuideSub:
-      'Appuyer sur le bouton Xbox ouvre AXON en Fullscreen même en arrière-plan (pense à désactiver « Ouvrir Xbox Game Bar avec ce bouton » dans les paramètres Windows).',
+      'Appuyer sur le bouton Xbox ou PlayStation (PS) ouvre AXON en mode Console, dans l’app comme en arrière-plan (pense à désactiver « Ouvrir Xbox Game Bar » dans Windows).',
     keepInTrayTitle: 'Garder AXON actif dans la zone de notification',
     keepInTraySub: 'Fermer la fenêtre réduit AXON en arrière-plan pour que le bouton Xbox reste actif.',
     steamSyncTitle: 'Synchronisation Steam',
@@ -571,9 +571,9 @@ export const TRANSLATIONS = {
     activityWrappedHint: 'All daily playtime is automatically archived for your annual AXON Wrapped.',
     tvOpenDesktop: 'Open in Desktop Mode',
     tvCloseOverlay: 'Close (B / Esc)',
-    xboxGuideTitle: 'Global Xbox Button (TV Mode)',
+    xboxGuideTitle: 'Global Xbox / PlayStation Guide button (Console mode)',
     xboxGuideSub:
-      'Pressing the Xbox button wakes AXON in Fullscreen TV even from the background (disable "Open Xbox Game Bar using this button" in Windows Settings).',
+      'Pressing the Xbox or PlayStation (PS) button opens AXON in Console mode whether in-app or in the background (disable "Open Xbox Game Bar" in Windows Settings).',
     keepInTrayTitle: 'Keep AXON running in System Tray',
     keepInTraySub: 'Closing the window minimizes AXON to tray so the Xbox button keeps working.',
     steamSyncTitle: 'Steam Sync',

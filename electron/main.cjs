@@ -8,6 +8,7 @@ const {
   nativeImage,
   net,
   protocol,
+  screen,
   session,
   shell,
 } = require('electron');
@@ -28,6 +29,9 @@ const {
 } = require('./pcScanner.cjs');
 const { PlaytimeTracker } = require('./playtimeTracker.cjs');
 const { NativeXInputMonitor } = require('./xinputNative.cjs');
+const { NativeSonyHidMonitor } = require('./sonyHidMonitor.cjs');
+const { DisplayManager } = require('./displayManager.cjs');
+const { AudioManager } = require('./audioManager.cjs');
 const { WrappedStore } = require('./wrappedStore.cjs');
 const { KomaAutoUpdater } = require('./autoUpdater.cjs');
 const {
@@ -144,9 +148,12 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null;
 let tray = null;
 let xinputMonitor = null;
+let sonyHidMonitor = null;
 let playtimeTracker = null;
 let wrappedStore = null;
 let komaUpdater = null;
+const displayManager = new DisplayManager();
+const audioManager = new AudioManager();
 
 function getWrappedStore() {
   if (!wrappedStore) {
@@ -159,16 +166,21 @@ let keepInTray = true;
 let xboxGuideGlobal = true;
 let ecoModeOnGameLaunch = true;
 let reopenAfterGameExit = false;
+let consoleDisplayId = 'auto';
+let launchGamesOnConsoleDisplay = true;
+let consoleAudioDeviceId = 'auto';
 let isGameRunning = false;
 let currentXInputMode = 'ACTIVE';
 let lastLowPowerSent = null;
 let autoEcoHideTimer = null;
 let lastGamepadStatus = { connected: false, battery: 0 };
+let lastGuideTriggerAt = 0;
 
 function sendXInputMode(mode) {
   if (mode === currentXInputMode) return;
   currentXInputMode = mode;
   xinputMonitor?.setMode(mode);
+  sonyHidMonitor?.setMode(mode);
 }
 
 function updatePowerState() {
@@ -389,51 +401,101 @@ function showAndFocusWindow(enterTvMode) {
   }, 350);
 
   if (enterTvMode) {
-    mainWindow.setFullScreen(true);
+    displayManager.enterConsoleDisplay(mainWindow, screen, consoleDisplayId);
+    audioManager.activateConsoleAudioDevice(consoleAudioDeviceId);
     mainWindow.webContents.send('koma:xbox-guide', { forceTv: true });
   }
 }
 
+function handleGlobalGuideButton() {
+  const now = Date.now();
+  if (now - lastGuideTriggerAt < 450) return; // Debounce Xbox + Sony HID dual-mapping (e.g. DS4Windows / Steam Input)
+  lastGuideTriggerAt = now;
+
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const isVisibleFocused = mainWindow.isVisible() && mainWindow.isFocused();
+  if (isVisibleFocused) {
+    if (displayManager.isInConsoleMode) {
+      // Already in Console Mode -> toggle the 10-foot Guide / Power overlay!
+      mainWindow.webContents.send('koma:xbox-guide', { forceTv: true, toggleGuideMenu: true });
+      return;
+    }
+    // Inside AXON Desktop Mode -> open Console Mode on the configured display
+    displayManager.enterConsoleDisplay(mainWindow, screen, consoleDisplayId);
+    audioManager.activateConsoleAudioDevice(consoleAudioDeviceId);
+    mainWindow.webContents.send('koma:xbox-guide', { forceTv: true });
+  } else if (xboxGuideGlobal) {
+    showAndFocusWindow(true);
+  }
+}
+
 function startXInputWatcher() {
-  if (xinputMonitor || process.platform !== 'win32') return;
-  try {
-    xinputMonitor = new NativeXInputMonitor({
-      onGuide: () => {
-        if (!mainWindow || mainWindow.isDestroyed()) return;
-        const isVisibleFocused = mainWindow.isVisible() && mainWindow.isFocused();
-        if (isVisibleFocused) {
-          mainWindow.webContents.send('koma:xbox-guide', { forceTv: false });
-        } else if (xboxGuideGlobal) {
-          showAndFocusWindow(true);
-        }
-      },
-      onAction: (action) => {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
-          mainWindow.webContents.send('koma:gamepad-action', action);
-        }
-      },
-      onStatus: (st) => {
-        lastGamepadStatus = st;
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('koma:gamepad-status', lastGamepadStatus);
-        }
-      },
-    });
-    currentXInputMode = 'ACTIVE';
-    xinputMonitor.start();
-  } catch {
-    xinputMonitor = null;
+  if (process.platform !== 'win32') return;
+  if (!xinputMonitor) {
+    try {
+      xinputMonitor = new NativeXInputMonitor({
+        onGuide: handleGlobalGuideButton,
+        onAction: (action) => {
+          if (
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            mainWindow.isVisible() &&
+            mainWindow.isFocused()
+          ) {
+            mainWindow.webContents.send('koma:gamepad-action', action);
+          }
+        },
+        onStatus: (st) => {
+          lastGamepadStatus = st;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('koma:gamepad-status', lastGamepadStatus);
+          }
+        },
+      });
+      currentXInputMode = 'ACTIVE';
+      xinputMonitor.start();
+    } catch {
+      xinputMonitor = null;
+    }
+  }
+  if (!sonyHidMonitor) {
+    try {
+      sonyHidMonitor = new NativeSonyHidMonitor({
+        onGuide: handleGlobalGuideButton,
+        onStatus: (st) => {
+          // Only update UI status from Sony HID if XInput isn't already reporting a connected controller
+          if (st.connected || !lastGamepadStatus.connected) {
+            lastGamepadStatus = { connected: Boolean(st.connected), battery: st.battery ?? 100 };
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('koma:gamepad-status', lastGamepadStatus);
+            }
+          }
+        },
+      });
+      sonyHidMonitor.start();
+    } catch {
+      sonyHidMonitor = null;
+    }
   }
 }
 
 function stopXInputWatcher() {
-  if (!xinputMonitor) return;
-  try {
-    xinputMonitor.stop();
-  } catch {
-    // ignore
+  if (xinputMonitor) {
+    try {
+      xinputMonitor.stop();
+    } catch {
+      // ignore
+    }
+    xinputMonitor = null;
   }
-  xinputMonitor = null;
+  if (sonyHidMonitor) {
+    try {
+      sonyHidMonitor.stop();
+    } catch {
+      // ignore
+    }
+    sonyHidMonitor = null;
+  }
 }
 
 function startPlaytimeTracker() {
@@ -450,15 +512,18 @@ function startPlaytimeTracker() {
         const wasRunning = isGameRunning;
         isGameRunning = confirmedRunning;
         updatePowerState();
-        if (
-          wasRunning &&
-          !confirmedRunning &&
-          reopenAfterGameExit &&
-          mainWindow &&
-          !mainWindow.isDestroyed() &&
-          (!mainWindow.isVisible() || mainWindow.isMinimized())
-        ) {
-          showAndFocusWindow(false);
+        if (wasRunning && !confirmedRunning) {
+          if (displayManager.hasSwitchedPrimary() && !displayManager.isInConsoleMode) {
+            displayManager.restoreOriginalPrimaryDisplay();
+          }
+          if (
+            reopenAfterGameExit &&
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            (!mainWindow.isVisible() || mainWindow.isMinimized())
+          ) {
+            showAndFocusWindow(false);
+          }
         }
       }
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
@@ -637,9 +702,48 @@ secureHandle('koma:window-close', () => {
   }
 });
 
+secureHandle('koma:app-quit', () => {
+  displayManager.restoreOriginalPrimaryDisplay();
+  audioManager.restoreOriginalAudioDevice();
+  isQuitting = true;
+  app.quit();
+  return true;
+});
+
+secureHandle('koma:system-shutdown', () => {
+  if (process.platform !== 'win32') return false;
+  displayManager.restoreOriginalPrimaryDisplay();
+  audioManager.restoreOriginalAudioDevice();
+  try {
+    const child = spawn('shutdown.exe', ['/s', '/t', '0'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+});
+
 secureHandle('koma:window-set-fullscreen', (_event, enabled) => {
   if (!mainWindow) return;
-  mainWindow.setFullScreen(Boolean(enabled));
+  if (enabled) {
+    displayManager.enterConsoleDisplay(mainWindow, screen, consoleDisplayId);
+    audioManager.activateConsoleAudioDevice(consoleAudioDeviceId);
+  } else {
+    displayManager.exitConsoleDisplay(mainWindow);
+    audioManager.restoreOriginalAudioDevice();
+  }
+});
+
+secureHandle('koma:get-displays', () => {
+  return displayManager.getAvailableDisplays(screen);
+});
+
+secureHandle('koma:get-audio-devices', () => {
+  return audioManager.getAvailableAudioDevices();
 });
 
 secureHandle('koma:set-background-prefs', (_event, prefs) => {
@@ -650,6 +754,25 @@ secureHandle('koma:set-background-prefs', (_event, prefs) => {
   }
   if (typeof prefs?.reopenAfterGameExit === 'boolean') {
     reopenAfterGameExit = prefs.reopenAfterGameExit;
+  }
+  if (typeof prefs?.consoleDisplayId === 'string') {
+    consoleDisplayId = prefs.consoleDisplayId || 'auto';
+  }
+  if (typeof prefs?.launchGamesOnConsoleDisplay === 'boolean') {
+    launchGamesOnConsoleDisplay = prefs.launchGamesOnConsoleDisplay;
+    if (!launchGamesOnConsoleDisplay) {
+      displayManager.restoreOriginalPrimaryDisplay();
+    }
+  }
+  if (typeof prefs?.consoleAudioDeviceId === 'string') {
+    consoleAudioDeviceId = prefs.consoleAudioDeviceId || 'auto';
+    if (displayManager.isInConsoleMode) {
+      if (consoleAudioDeviceId === 'auto') {
+        audioManager.restoreOriginalAudioDevice();
+      } else {
+        audioManager.activateConsoleAudioDevice(consoleAudioDeviceId);
+      }
+    }
   }
   updatePowerState();
   return true;
@@ -1095,6 +1218,16 @@ async function launchGameFastNative(payload) {
 }
 
 secureHandle('koma:launch-game', async (_event, payload) => {
+  if (payload?.action !== 'install') {
+    const switched = displayManager.preparePrimaryForConsoleGameLaunch(
+      screen,
+      consoleDisplayId,
+      launchGamesOnConsoleDisplay
+    );
+    if (switched) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   const res = await launchGameFastNative(payload || {});
   if (res?.ok && payload?.action !== 'install') {
     scheduleEcoHideForGameLaunch();
@@ -1510,6 +1643,8 @@ app.whenReady().then(() => {
     },
     onBeforeInstall: () => {
       isQuitting = true;
+      displayManager.restoreOriginalPrimaryDisplay();
+      audioManager.restoreOriginalAudioDevice();
       stopPlaytimeTracker();
       stopXInputWatcher();
     },
@@ -1525,6 +1660,15 @@ app.whenReady().then(() => {
     if (savedDoc?.profile && typeof savedDoc.profile.reopenAfterGameExit === 'boolean') {
       reopenAfterGameExit = savedDoc.profile.reopenAfterGameExit;
     }
+    if (savedDoc?.profile && typeof savedDoc.profile.consoleDisplayId === 'string') {
+      consoleDisplayId = savedDoc.profile.consoleDisplayId || 'auto';
+    }
+    if (savedDoc?.profile && typeof savedDoc.profile.launchGamesOnConsoleDisplay === 'boolean') {
+      launchGamesOnConsoleDisplay = savedDoc.profile.launchGamesOnConsoleDisplay;
+    }
+    if (savedDoc?.profile && typeof savedDoc.profile.consoleAudioDeviceId === 'string') {
+      consoleAudioDeviceId = savedDoc.profile.consoleAudioDeviceId || 'auto';
+    }
   } catch {
     // default true
   }
@@ -1539,6 +1683,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  displayManager.restoreOriginalPrimaryDisplay();
+  audioManager.restoreOriginalAudioDevice();
   komaUpdater?.dispose();
   stopPlaytimeTracker();
   stopXInputWatcher();
@@ -1546,6 +1692,8 @@ app.on('before-quit', () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' && !keepInTray) {
+    displayManager.restoreOriginalPrimaryDisplay();
+    audioManager.restoreOriginalAudioDevice();
     stopPlaytimeTracker();
     stopXInputWatcher();
     app.quit();

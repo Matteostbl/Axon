@@ -93,6 +93,12 @@
   -webkit-app-region: no-drag;
 }
 
+/* Crisp gamepad focus indicator inside Settings & 10-foot modals (zero glow) */
+[data-gp-focus="true"] {
+  outline: 2px solid #ffffff !important;
+  outline-offset: 2px !important;
+}
+
 /* Custom ultra-discrete obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
