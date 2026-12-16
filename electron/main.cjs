@@ -831,8 +831,9 @@ secureHandle('koma:tracker-notify-launch', (_event, payload) => {
 });
 
 secureHandle('koma:tracker-stop', (_event, gameId) => {
-  playtimeTracker?.stopTracking(gameId);
-  return playtimeTracker?.getState() || null;
+  if (typeof gameId !== 'string' || !gameId || !playtimeTracker) return null;
+  const closeRequested = playtimeTracker.closeAndStop(gameId);
+  return { ...playtimeTracker.getState(), closeRequested };
 });
 
 secureHandle('koma:tracker-get-state', () => {

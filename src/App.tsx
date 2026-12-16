@@ -1123,7 +1123,13 @@ export function App() {
   const handleStopSession = useCallback(
     (gameId: string) => {
       if (window.komaWindow?.trackerStop) {
-        void window.komaWindow.trackerStop(gameId);
+        const fr = settings.language === 'fr';
+        void window.komaWindow.trackerStop(gameId).then(result => {
+          if (!result) throw new Error('Tracker unavailable');
+          showToast(result.closeRequested
+            ? (fr ? 'Fermeture demandée. Compteur arrêté.' : 'Close requested. Timer stopped.')
+            : (fr ? 'Compteur arrêté. Aucune fenêtre de jeu fermée.' : 'Timer stopped. No game window closed.'));
+        }).catch(() => showToast(fr ? 'Impossible d’arrêter la session.' : 'Could not stop the session.'));
         return;
       }
       const active = activeSessionsById[gameId];
@@ -1171,7 +1177,7 @@ export function App() {
         return next;
       });
     },
-    [activeSessionsById, showToast]
+    [activeSessionsById, showToast, settings.language]
   );
 
   const handleToggleFavorite = useCallback((gameId: string) => {
@@ -1526,7 +1532,9 @@ export function App() {
                 hideHltbOnMultiplayer={settings.hideHltbOnMultiplayer}
                 steamId64={settings.steamId64}
                 steamApiKey={settings.steamApiKey}
-                onLaunchGame={handleLaunchGame}
+                onLaunchGame={(game) => activeSessionsById[game.id]
+                  ? handleStopSession(game.id)
+                  : handleLaunchGame(game)}
                 onInstallGame={handleInstallGame}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenDesktopDetail={(g) => {
@@ -1575,7 +1583,9 @@ export function App() {
                 collections={uiPrefs.collections || []}
                 collectionCounts={collectionCounts}
                 selectedGameId={desktopView === 'detail' ? selectedGameId : null}
-                runningGameIds={Object.keys(activeSessionsById)}
+                runningGameIds={Object.keys(activeSessionsById).filter(
+                  (id) => !activeSessionsById[id].pendingLaunch
+                )}
                 searchQuery={searchQuery}
                 scope={uiPrefs.scope}
                 pinInstalledTop={uiPrefs.pinInstalledTop}

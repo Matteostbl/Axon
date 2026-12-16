@@ -533,7 +533,7 @@ export interface KomaNativeWindowBridge {
     gameId: string;
     title: string;
   }) => Promise<PlaytimeTrackerState | null>;
-  trackerStop: (gameId?: string) => Promise<PlaytimeTrackerState | null>;
+  trackerStop: (gameId: string) => Promise<(PlaytimeTrackerState & { closeRequested: boolean }) | null>;
   trackerGetState: () => Promise<PlaytimeTrackerState | null>;
   trackerGetDb: () => Promise<PlaytimeDiskDb>;
   trackerSetEnabled: (enabled: boolean) => Promise<boolean>;

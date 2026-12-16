@@ -1,0 +1,56 @@
+name: AXON 1.1.1 Windows release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1.1.1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: axon-release-1-1-1
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check release version
+        run: |
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne "1.1.1") { throw "Unexpected version" }
+      - run: npm ci
+      - run: node --test tests/tracker.test.cjs
+      - run: npm run release:installer
+      - name: Check release files
+        shell: pwsh
+        run: |
+          Set-Location release
+          $exe = 'AXON-Setup-1.1.1.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'AXON-Setup.exe').Hash) { throw 'Installer mismatch' }
+          if ((Get-Item "$exe.blockmap").Length -lt 1) { throw 'Empty blockmap' }
+          $metadata = Get-Content latest.yml -Raw
+          $hash = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash $exe -Algorithm SHA512).Hash))
+          if (!$metadata.Contains("sha512: $hash") -or !$metadata.Contains("path: $exe") -or !$metadata.Contains("version: 1.1.1")) { throw 'Invalid update metadata' }
+      - name: Publish stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = @'
+          AXON 1.1.1 pour Windows x64
+
+          - Le statut « En jeu » se rafraîchit au retour de la zone de notification.
+          - AXON distingue mieux les parties actives des fenêtres fermées dans Astro Bot et du client de League of Legends.
+          - Cliquer sur « En jeu » arrête le compteur et demande au jeu de se fermer, sur le bureau et en mode console. Si la fenêtre ne peut pas être identifiée, seul le compteur est arrêté.
+          - La fermeture d’un jeu est détectée plus rapidement.
+
+          Pour installer AXON, téléchargez AXON-Setup.exe.
+          '@
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+          gh release create v1.1.1 --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --latest --title "AXON 1.1.1" --notes-file release-notes.md release/AXON-Setup.exe release/AXON-Setup-1.1.1.exe release/AXON-Setup-1.1.1.exe.blockmap release/latest.yml release/SHA256SUMS.txt

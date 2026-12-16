@@ -237,6 +237,7 @@ export function DesktopGameDetail({
                   {game.installed ? (
                     <button
                       type="button"
+                      title={isRunning ? (t.inGame === 'En jeu' ? 'Fermer le jeu et arrêter le compteur' : 'Close game and stop timer') : undefined}
                       onClick={() => (isRunning ? onStopSession() : onLaunch(game))}
                       className={`koma-ps5-pill-primary relative flex h-[54px] cursor-pointer items-center justify-center gap-[10px] rounded-full px-[52px] text-[18px] font-bold ${
                         isRunning
@@ -244,7 +245,7 @@ export function DesktopGameDetail({
                           : 'bg-white/95 text-[#07080B] shadow-[0_6px_28px_rgba(0,0,0,0.45)] hover:bg-white'
                       }`}
                     >
-                      <PlayIcon size={17} />
+                      {isRunning ? <span className="h-3.5 w-3.5 rounded-[3px] bg-current" /> : <PlayIcon size={17} />}
                       <span>
                         {isRunning
                           ? livePending

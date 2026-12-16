@@ -1,3 +1,4 @@
+const { visiblePids, closeGame } = require('./gameWindow.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -21,6 +22,7 @@ const IGNORED_SUBPROCESS_EXES = new Set([
   'uninst.exe',
   'setup.exe',
   'installer.exe',
+  'relinker.exe',
   'steam.exe',
   'steamwebhelper.exe',
   'steamservice.exe',
@@ -32,6 +34,11 @@ const IGNORED_SUBPROCESS_EXES = new Set([
   'riotclientuxrender.exe',
   'riotclientcrashhandler.exe',
   'riotcrashhandler.exe',
+  // Lobby clients can stay open between matches. Only the game counts.
+  'leagueclient.exe',
+  'leagueclientux.exe',
+  'leagueclientuxrender.exe',
+  'tftclient.exe',
   'leaguecrashhandler.exe',
   'leaguecrashhandler64.exe',
   'vgtray.exe',
@@ -80,14 +87,9 @@ const GENERIC_BARE_EXES = new Set([
 const KNOWN_TITLE_ALIASES = [
   {
     match: /\bleague of legends\b/i,
-    exes: [
-      'league of legends.exe',
-      'leagueclient.exe',
-      'leagueclientux.exe',
-      'leagueclientuxrender.exe',
-    ],
+    exes: ['league of legends.exe'],
   },
-  { match: /\bteamfight tactics\b/i, exes: ['league of legends.exe', 'leagueclientux.exe'], preferOnlyWhenLaunched: true },
+  { match: /\bteamfight tactics\b/i, exes: ['league of legends.exe'], preferOnlyWhenLaunched: true },
   { match: /\bvalorant\b/i, exes: ['valorant-win64-shipping.exe', 'valorant.exe'] },
   { match: /\bgrand theft auto v\b|\bgta v\b|\bgta 5\b/i, exes: ['gta5_enhanced.exe', 'gta5.exe', 'playgtav.exe'] },
   { match: /\bgrand theft auto vi\b|\bgta vi\b|\bgta 6\b/i, exes: ['gta6.exe', 'gtavi.exe'] },
@@ -111,7 +113,7 @@ const KNOWN_TITLE_ALIASES = [
 ];
 
 const LAUNCH_GRACE_MS = 65_000;
-const EXIT_GRACE_MS = 12_000;
+const EXIT_MISSES = 2;
 const AUTO_FLUSH_INTERVAL_MS = 60_000;
 const MIN_AUTO_SESSION_SEC = 20;
 
@@ -182,6 +184,7 @@ class PlaytimeTracker {
 
     // Active multi-game concurrent tracking state (supports 2+ games running simultaneously!)
     this.pendingLaunches = new Map(); // gameId -> { gameId, title, startedAt }
+    this.stoppedProcesses = new Set();
     this.activeSessions = new Map(); // gameId -> { gameId, title, platform, steamAppId, processName, startedAt, lastSeenAt, lastFlushedAt, flushedSeconds, sessionId }
   }
 
@@ -256,6 +259,7 @@ class PlaytimeTracker {
           steamAppId: g.steamAppId || undefined,
           installDir,
           exeName,
+          exePath: g.executablePath ? path.normalize(g.executablePath).toLowerCase() : '',
           customProc: normalizedCustom,
           aliases,
           preferOnlyWhenLaunched,
@@ -284,18 +288,16 @@ class PlaytimeTracker {
   }
 
   setUiVisible(visible) {
+    const wasVisible = this.uiVisible;
     this.uiVisible = Boolean(visible);
-    if (this.uiVisible && (this.activeSessions.size > 0 || this.pendingLaunches.size > 0)) {
+    // Replay even an empty snapshot when the last game ended in the tray.
+    if (this.uiVisible && !wasVisible) {
       this.emitState();
     }
   }
 
   getTargetPollMs() {
-    return this.pendingLaunches.size > 0
-      ? 3000
-      : this.activeSessions.size > 0
-        ? 10000
-        : 6000;
+    return this.activeSessions.size || this.pendingLaunches.size ? 2500 : 6000;
   }
 
   updateWatcherCadence() {
@@ -321,6 +323,19 @@ class PlaytimeTracker {
     });
     this.updateWatcherCadence();
     this.emitState();
+  }
+
+  closeAndStop(gameId) {
+    const session = this.activeSessions.get(gameId);
+    if (!session) {
+      if (this.pendingLaunches.has(gameId)) this.stopTracking(gameId);
+      return false;
+    }
+    const game = this.games.find(g => g.id === gameId);
+    const requested = closeGame(game, session);
+    this.stoppedProcesses.add(session.processName.toLowerCase() + ':' + session.pid);
+    this.stopTracking(gameId);
+    return requested;
   }
 
   stopTracking(gameId) {
@@ -589,10 +604,11 @@ class PlaytimeTracker {
     this.emitState();
   }
 
-  handleSnapshot(rawLines) {
+  handleSnapshot(rawLines, pids = new Map(), visible = null) {
     if (!this.enabled) return;
     const now = Date.now();
     const processes = [];
+    const present = new Set();
 
     for (const line of rawLines) {
       const sep = line.indexOf('|');
@@ -600,6 +616,11 @@ class PlaytimeTracker {
       const name = line.slice(0, sep).trim();
       const fullPath = line.slice(sep + 1).trim();
       if (!name) continue;
+      const pid = pids.get(name.toLowerCase()) || 0;
+      const key = name.toLowerCase() + ':' + pid;
+      present.add(key);
+      if (this.stoppedProcesses.has(key)) continue;
+      if (name.toLowerCase() === 'astrohybrid.exe' && visible && !visible.has(pid)) continue;
       processes.push({
         name,
         nameLower: name.toLowerCase(),
@@ -607,17 +628,23 @@ class PlaytimeTracker {
       });
     }
 
+    for (const key of this.stoppedProcesses) {
+      if (!present.has(key)) this.stoppedProcesses.delete(key);
+    }
     const matches = this.matchAllGamesFromProcesses(processes);
     const matchedIds = new Set();
     let stateChanged = false;
 
     for (const match of matches) {
       const gid = match.game.id;
+      const pid = pids.get(match.processName.toLowerCase()) || 0;
       matchedIds.add(gid);
 
       const existing = this.activeSessions.get(gid);
       if (existing) {
         existing.lastSeenAt = now;
+        existing.misses = 0;
+        existing.pid = pid;
         existing.processName = match.processName;
         if (now - existing.lastFlushedAt >= AUTO_FLUSH_INTERVAL_MS) {
           const checkpoint = this.flushSessionDelta(gid, false);
@@ -637,6 +664,8 @@ class PlaytimeTracker {
           processName: match.processName,
           startedAt: startMs,
           lastSeenAt: now,
+          misses: 0,
+          pid,
           lastFlushedAt: now,
           flushedSeconds: 0,
           sessionId: `sess-${gid}-${startMs}`,
@@ -645,9 +674,10 @@ class PlaytimeTracker {
       }
     }
 
-    // Check if any previously active game has exited past EXIT_GRACE_MS
+    // Require two successful snapshots without the game. A failed poll never counts.
     for (const [gid, s] of Array.from(this.activeSessions.entries())) {
-      if (!matchedIds.has(gid) && now - s.lastSeenAt >= EXIT_GRACE_MS) {
+      if (matchedIds.has(gid)) continue;
+      if (++s.misses >= EXIT_MISSES) {
         this.finalizeSession(gid, false);
         stateChanged = false; // finalizeSession already called emitState()
       }
@@ -685,6 +715,8 @@ class PlaytimeTracker {
         if (!err && stdout) {
           const lines = [];
           const seen = new Set();
+          const pids = new Map();
+          const ambiguous = new Set();
           for (const raw of stdout.split(/\r?\n/)) {
             if (!raw || raw[0] !== '"') continue;
             const endQuote = raw.indexOf('"', 1);
@@ -692,11 +724,17 @@ class PlaytimeTracker {
             const exe = raw.slice(1, endQuote).trim();
             if (!exe || exe.length <= 4) continue;
             const lower = exe.toLowerCase();
-            if (IGNORED_SUBPROCESS_EXES.has(lower) || seen.has(lower)) continue;
+            if (IGNORED_SUBPROCESS_EXES.has(lower)) continue;
+            const pid = Number(raw.slice(endQuote + 3).split('"',1)[0]);
+            if (seen.has(lower)) { ambiguous.add(lower); continue; }
+            if (Number.isSafeInteger(pid) && pid > 0) pids.set(lower,pid);
             seen.add(lower);
             lines.push(`${exe}|`);
           }
-          this.handleSnapshot(lines);
+          // Never choose between multiple instances by filename alone.
+          for (const exe of ambiguous) pids.delete(exe);
+          const windows = pids.has('astrohybrid.exe') ? visiblePids() : null;
+          if (seen.size) this.handleSnapshot(lines, pids, windows);
         }
 
         if (this.running) {
