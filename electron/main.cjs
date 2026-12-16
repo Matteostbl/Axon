@@ -1616,9 +1616,15 @@ app.whenReady().then(() => {
     });
   }
 
+  const steamCover = require('./coverCache.cjs').createCoverCache(
+    path.join(app.getPath('userData'), 'steam-covers'),
+    (url, options) => net.fetch(url, options),
+    () => ['C:/Games/Steam', 'C:/Program Files (x86)/Steam', 'C:/Program Files/Steam', 'D:/Steam', 'E:/Steam'].filter(root=>fs.existsSync(root))
+  );
   protocol.handle('koma-art', (request) => {
     try {
       const parsed = new URL(request.url);
+      if (parsed.hostname === 'steam') return steamCover(parsed.searchParams.get('src'));
       const fileName = path.basename(decodeURIComponent(parsed.pathname));
       const artworksDir = path.resolve(getArtworksDir());
       const fullPath = path.resolve(artworksDir, fileName);

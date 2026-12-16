@@ -5,6 +5,7 @@ import { prefetchGameDetailMedia } from '../services/imagePreload';
 interface GameCoverCardProps {
   game: Game;
   focused?: boolean;
+  priority?: boolean;
   onClick: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   size?: 'grid' | 'tv-default' | 'tv-focused';
@@ -20,6 +21,7 @@ const FALLBACK_GRADIENTS = [
 export const GameCoverCard = memo(function GameCoverCard({
   game,
   focused = false,
+  priority = false,
   onClick,
   onContextMenu,
   size = 'grid',
@@ -34,6 +36,28 @@ export const GameCoverCard = memo(function GameCoverCard({
     setImgSrc(game.coverUrl || game.coverFallbackUrl || null);
     setTriedFallback(false);
   }, [game.coverUrl, game.coverFallbackUrl]);
+
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { setAttempt(0); }, [game.coverUrl, game.coverFallbackUrl]);
+  useEffect(() => {
+    if (imgSrc || !(game.coverUrl || game.coverFallbackUrl)) return;
+    const retry = () => {
+      setAttempt(n => n + 1);
+      setTriedFallback(false);
+      setImgSrc(game.coverUrl || game.coverFallbackUrl || null);
+    };
+    const timer = attempt < 2 ? window.setTimeout(retry, attempt ? 20000 : 4000) : undefined;
+    window.addEventListener('online', retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [imgSrc, attempt, game.coverUrl, game.coverFallbackUrl]);
+
+  const cover = imgSrc && window.komaWindow &&
+    /^https:\/\/(?:shared|cdn|media)(?:\.(?:fastly|cloudflare|akamai))?\.steamstatic\.com\/(?:store_item_assets\/)?steam\/apps\/\d+\/(?:[a-f0-9]{32,64}\/)?(?:library_(?:capsule|600x900)(?:_2x)?|header(?:_alt\d*)?)\.(?:jpg|jpeg|png|webp)(?:\?|$)/i.test(imgSrc)
+    ? 'koma-art://steam/image?src=' + encodeURIComponent(imgSrc) + '&retry=' + attempt
+    : imgSrc || undefined;
 
   const handleImgError = () => {
     if (!triedFallback && game.coverFallbackUrl && imgSrc !== game.coverFallbackUrl) {
@@ -79,7 +103,7 @@ export const GameCoverCard = memo(function GameCoverCard({
       {showHalo &&
         (imgSrc ? (
           <img
-            src={imgSrc}
+            src={cover}
             alt=""
             aria-hidden="true"
             decoding="async"
@@ -106,7 +130,9 @@ export const GameCoverCard = memo(function GameCoverCard({
       >
         {imgSrc ? (
           <img
-            src={imgSrc}
+            src={cover}
+            loading={priority || focused ? 'eager' : 'lazy'}
+            fetchPriority={priority || focused ? 'high' : 'auto'}
             alt={game.title}
             decoding="async"
             onError={handleImgError}

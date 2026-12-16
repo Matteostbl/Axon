@@ -126,9 +126,10 @@ export const DesktopLibrary = memo(function DesktopLibrary({
               gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
             }}
           >
-            {games.map((game) => (
+            {games.map((game, index) => (
               <div key={game.id}>
                 <GameCoverCard
+                  priority={index < 12}
                   game={game}
                   onClick={() => onSelectGame(game)}
                   onContextMenu={(e) => onContextMenuGame(e, game)}
