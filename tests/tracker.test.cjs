@@ -72,3 +72,50 @@ test('close only addresses the verified game window',()=>{
   assert.equal(closeGame(t.games[0],{...target,pid:0},()=>native),false);
   assert.deepEqual(sent,[[42,751]]);
 });
+
+test('Riot acknowledges only a requested League launch, without starting playtime',()=>{
+  for (const client of ['RiotClientServices','RIOTCLIENTUX','LeagueClient','LeagueClientUx']) {
+    const {t,snap,ui}=setup();
+    snap(client);
+    assert.deepEqual(t.getState().sessions,[]);
+    t.notifyLaunch('lol');
+    snap('RiotClientCrashHandler');
+    assert.equal(t.getState().pendingLaunch,true);
+    snap(client);
+    assert.deepEqual(ui.at(-1),[]);
+    assert.equal(t.activeSessions.size,0);
+    snap(client,'League of Legends');
+    assert.equal(t.getState().confirmed,true);
+    snap(client);snap(client);
+    assert.deepEqual(t.getState().sessions,[]);
+  }
+});
+test('a direct League match starts when detected, excluding launcher time',ctx=>{
+  ctx.mock.timers.enable({apis:['Date','setTimeout'],now:100000});
+  const {t,snap}=setup();
+  t.notifyLaunch('lol');
+  ctx.mock.timers.tick(10000);
+  snap('RiotClientServices','League of Legends');
+  assert.equal(t.getState().startedAt,110000);
+  ctx.mock.timers.tick(11000);
+  assert.equal(t.getState().confirmed,true);
+});
+test('failed process scans cannot leave League pending or cancel a retry',ctx=>{
+  ctx.mock.timers.enable({apis:['setTimeout']});
+  const {t}=setup();
+  t.notifyLaunch('lol');
+  ctx.mock.timers.tick(9000);
+  t.notifyLaunch('lol');
+  ctx.mock.timers.tick(11000);
+  assert.equal(t.getState().pendingLaunch,true);
+  ctx.mock.timers.tick(9000);
+  assert.deepEqual(t.getState().sessions,[]);
+});
+test('Riot does not clear a TFT launch or steal its match',()=>{
+  const {t,snap}=setup();
+  t.notifyLaunch('tft');
+  snap('RiotClientServices','LeagueClient');
+  assert.equal(t.getState().pendingLaunch,true);
+  snap('League of Legends','LeagueClient');
+  assert.equal(t.getState().activeGameId,'tft');
+});

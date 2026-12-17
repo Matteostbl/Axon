@@ -3,8 +3,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 
+// A client can acknowledge an explicit launch, but is never a match or a stop target.
+const LEAGUE_CLIENTS = new Set([
+  'riotclientservices.exe',
+  'riotclientux.exe',
+  'leagueclient.exe',
+  'leagueclientux.exe',
+]);
+const LEAGUE_TITLE = /\bleague of legends\b/i;
+
 // Noise / helper executables that live inside game or launcher folders but are NOT the game itself
 const IGNORED_SUBPROCESS_EXES = new Set([
+  ...LEAGUE_CLIENTS,
   'crashpad_handler.exe',
   'crashreporter.exe',
   'unitycrashhandler64.exe',
@@ -29,14 +39,10 @@ const IGNORED_SUBPROCESS_EXES = new Set([
   'gameoverlayui.exe',
   'epicgameslauncher.exe',
   'epicwebhelper.exe',
-  'riotclientservices.exe',
-  'riotclientux.exe',
   'riotclientuxrender.exe',
   'riotclientcrashhandler.exe',
   'riotcrashhandler.exe',
   // Lobby clients can stay open between matches. Only the game counts.
-  'leagueclient.exe',
-  'leagueclientux.exe',
   'leagueclientuxrender.exe',
   'tftclient.exe',
   'leaguecrashhandler.exe',
@@ -86,7 +92,7 @@ const GENERIC_BARE_EXES = new Set([
 // Known process aliases for popular non-Steam & multi-launcher titles
 const KNOWN_TITLE_ALIASES = [
   {
-    match: /\bleague of legends\b/i,
+    match: LEAGUE_TITLE,
     exes: ['league of legends.exe'],
   },
   { match: /\bteamfight tactics\b/i, exes: ['league of legends.exe'], preferOnlyWhenLaunched: true },
@@ -316,11 +322,21 @@ class PlaytimeTracker {
       return;
     }
     const found = this.games.find((g) => g.id === gameId);
-    this.pendingLaunches.set(gameId, {
+    const pending = {
       gameId,
       title: title || found?.title || gameId,
       startedAt: Date.now(),
-    });
+    };
+    this.pendingLaunches.set(gameId, pending);
+    if (LEAGUE_TITLE.test(pending.title)) {
+      // Recover even if Windows process enumeration keeps failing.
+      setTimeout(() => {
+        if (this.pendingLaunches.get(gameId) !== pending) return;
+        this.pendingLaunches.delete(gameId);
+        this.updateWatcherCadence();
+        this.emitState();
+      }, 20_000).unref();
+    }
     this.updateWatcherCadence();
     this.emitState();
   }
@@ -609,6 +625,7 @@ class PlaytimeTracker {
     const now = Date.now();
     const processes = [];
     const present = new Set();
+    let leagueClientSeen = false;
 
     for (const line of rawLines) {
       const sep = line.indexOf('|');
@@ -616,14 +633,17 @@ class PlaytimeTracker {
       const name = line.slice(0, sep).trim();
       const fullPath = line.slice(sep + 1).trim();
       if (!name) continue;
-      const pid = pids.get(name.toLowerCase()) || 0;
-      const key = name.toLowerCase() + ':' + pid;
+      const lower = name.toLowerCase();
+      if (LEAGUE_CLIENTS.has(lower)) leagueClientSeen = true;
+      if (IGNORED_SUBPROCESS_EXES.has(lower)) continue;
+      const pid = pids.get(lower) || 0;
+      const key = lower + ':' + pid;
       present.add(key);
       if (this.stoppedProcesses.has(key)) continue;
-      if (name.toLowerCase() === 'astrohybrid.exe' && visible && !visible.has(pid)) continue;
+      if (lower === 'astrohybrid.exe' && visible && !visible.has(pid)) continue;
       processes.push({
         name,
-        nameLower: name.toLowerCase(),
+        nameLower: lower,
         pathLower: fullPath.toLowerCase(),
       });
     }
@@ -654,7 +674,7 @@ class PlaytimeTracker {
         }
       } else {
         const pending = this.pendingLaunches.get(gid);
-        const startMs = pending ? pending.startedAt : now;
+        const startMs = pending && !LEAGUE_TITLE.test(match.game.title) ? pending.startedAt : now;
         this.pendingLaunches.delete(gid);
         this.activeSessions.set(gid, {
           gameId: gid,
@@ -683,9 +703,9 @@ class PlaytimeTracker {
       }
     }
 
-    // Expire any stale pending launches
+    // Real matches take precedence over a client seen in the same snapshot.
     for (const [gid, p] of Array.from(this.pendingLaunches.entries())) {
-      if (now - p.startedAt >= LAUNCH_GRACE_MS) {
+      if ((leagueClientSeen && LEAGUE_TITLE.test(p.title)) || now - p.startedAt >= LAUNCH_GRACE_MS) {
         this.pendingLaunches.delete(gid);
         stateChanged = true;
       }
@@ -724,7 +744,6 @@ class PlaytimeTracker {
             const exe = raw.slice(1, endQuote).trim();
             if (!exe || exe.length <= 4) continue;
             const lower = exe.toLowerCase();
-            if (IGNORED_SUBPROCESS_EXES.has(lower)) continue;
             const pid = Number(raw.slice(endQuote + 3).split('"',1)[0]);
             if (seen.has(lower)) { ambiguous.add(lower); continue; }
             if (Number.isSafeInteger(pid) && pid > 0) pids.set(lower,pid);
