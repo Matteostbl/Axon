@@ -363,7 +363,7 @@ export interface KomaNativeWindowBridge {
   setBackgroundPrefs: (prefs: {
     keepInTray?: boolean;
     xboxGuideGlobal?: boolean;
-    ecoModeOnGameLaunch?: boolean;
+    hideOnGameLaunch?: boolean;
     reopenAfterGameExit?: boolean;
     consoleDisplayId?: string;
     launchGamesOnConsoleDisplay?: boolean;

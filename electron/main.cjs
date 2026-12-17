@@ -164,7 +164,7 @@ function getWrappedStore() {
 let isQuitting = false;
 let keepInTray = true;
 let xboxGuideGlobal = true;
-let ecoModeOnGameLaunch = true;
+let hideOnGameLaunch = false;
 let reopenAfterGameExit = false;
 let consoleDisplayId = 'auto';
 let launchGamesOnConsoleDisplay = true;
@@ -231,12 +231,12 @@ function updatePowerState() {
   }
 }
 
-function scheduleEcoHideForGameLaunch() {
-  if (!ecoModeOnGameLaunch) return;
+function scheduleHideForGameLaunch() {
+  if (!hideOnGameLaunch) return;
   if (autoEcoHideTimer) clearTimeout(autoEcoHideTimer);
   autoEcoHideTimer = setTimeout(() => {
     autoEcoHideTimer = null;
-    if (!mainWindow || mainWindow.isDestroyed() || isQuitting) return;
+    if (!hideOnGameLaunch || !mainWindow || mainWindow.isDestroyed() || isQuitting) return;
     if (!mainWindow.isVisible() || mainWindow.isMinimized()) return;
     if (keepInTray) {
       mainWindow.hide();
@@ -333,13 +333,12 @@ function getShortcutStatus() {
 
 function createNativeAxonShortcut(targetLnkPath) {
   const targetExe = process.execPath;
-  const iconCandidate = path.join(__dirname, '..', 'build', 'icon.ico');
-  const iconPath = fs.existsSync(iconCandidate) ? iconCandidate : targetExe;
+  const iconPath = app.isPackaged ? targetExe : path.join(__dirname, '..', 'build', 'icon.ico');
   const dir = path.dirname(targetLnkPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const ok = shell.writeShortcutLink(targetLnkPath, 'replace', {
+  const ok = shell.writeShortcutLink(targetLnkPath, fs.existsSync(targetLnkPath) ? 'replace' : 'create', {
     target: targetExe,
     cwd: path.dirname(targetExe),
     description: 'AXON',
@@ -749,8 +748,8 @@ secureHandle('koma:get-audio-devices', () => {
 secureHandle('koma:set-background-prefs', (_event, prefs) => {
   if (typeof prefs?.keepInTray === 'boolean') keepInTray = prefs.keepInTray;
   if (typeof prefs?.xboxGuideGlobal === 'boolean') xboxGuideGlobal = prefs.xboxGuideGlobal;
-  if (typeof prefs?.ecoModeOnGameLaunch === 'boolean') {
-    ecoModeOnGameLaunch = prefs.ecoModeOnGameLaunch;
+  if (typeof prefs?.hideOnGameLaunch === 'boolean') {
+    hideOnGameLaunch = prefs.hideOnGameLaunch;
   }
   if (typeof prefs?.reopenAfterGameExit === 'boolean') {
     reopenAfterGameExit = prefs.reopenAfterGameExit;
@@ -1231,7 +1230,7 @@ secureHandle('koma:launch-game', async (_event, payload) => {
   }
   const res = await launchGameFastNative(payload || {});
   if (res?.ok && payload?.action !== 'install') {
-    scheduleEcoHideForGameLaunch();
+    scheduleHideForGameLaunch();
   }
   return res;
 });
@@ -1592,6 +1591,12 @@ function migrateLegacyUserDataDir() {
 
 app.whenReady().then(() => {
   migrateLegacyUserDataDir();
+  if (process.platform === 'win32' && app.isPackaged &&
+      fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall AXON.exe'))) {
+    require('./shortcutRepair.cjs').repairShortcuts({
+      shell, fs, paths: getWindowsShortcutPaths(), exe: process.execPath,
+    });
+  }
   // Security lockdown: deny all browser device/hardware permission prompts globally
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
     callback(false);

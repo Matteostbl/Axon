@@ -503,7 +503,7 @@ export function App() {
       void window.komaWindow.setBackgroundPrefs({
         keepInTray: settings.keepInTray,
         xboxGuideGlobal: settings.xboxGuideGlobal,
-        ecoModeOnGameLaunch: settings.ecoModeOnGameLaunch,
+        hideOnGameLaunch: settings.hideOnGameLaunch,
         reopenAfterGameExit: settings.reopenAfterGameExit,
         consoleDisplayId: settings.consoleDisplayId,
         launchGamesOnConsoleDisplay: settings.launchGamesOnConsoleDisplay,
@@ -513,7 +513,7 @@ export function App() {
   }, [
     settings.keepInTray,
     settings.xboxGuideGlobal,
-    settings.ecoModeOnGameLaunch,
+    settings.hideOnGameLaunch,
     settings.reopenAfterGameExit,
     settings.consoleDisplayId,
     settings.launchGamesOnConsoleDisplay,

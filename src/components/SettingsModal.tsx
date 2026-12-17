@@ -1502,20 +1502,20 @@ export function SettingsModal({
                         <div>
                           <div className="text-sm font-semibold text-white/95">
                             {isFr
-                              ? 'Mode éco automatique en jeu'
-                              : 'Automatic in-game eco mode'}
+                              ? 'Masquer AXON au lancement d’un jeu'
+                              : 'Hide AXON when launching a game'}
                           </div>
                           <div className="mt-0.5 text-xs text-white/45">
                             {isFr
-                              ? 'Réduit AXON dès le lancement d’un jeu, coupe le rendu GPU et libère la RAM/VRAM.'
-                              : 'Hides AXON on game launch, suspends GPU rendering, and trims background RAM/VRAM.'}
+                              ? 'Désactivé, AXON reste ouvert derrière le jeu. Le mode éco reste automatique.'
+                              : 'When off, AXON stays open behind your game. Power saving remains automatic.'}
                           </div>
                         </div>
                         <ToggleSwitch
-                          checked={settings.ecoModeOnGameLaunch}
+                          checked={settings.hideOnGameLaunch}
                           onChange={() =>
                             onUpdateSettings({
-                              ecoModeOnGameLaunch: !settings.ecoModeOnGameLaunch,
+                              hideOnGameLaunch: !settings.hideOnGameLaunch,
                             })
                           }
                         />

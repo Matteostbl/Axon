@@ -37,7 +37,7 @@ export interface AppSettings {
   startMinimized: boolean;
   xboxGuideGlobal: boolean;
   keepInTray: boolean;
-  ecoModeOnGameLaunch: boolean;
+  hideOnGameLaunch: boolean;
   reopenAfterGameExit: boolean;
   autoTrackPlaytime: boolean;
   autoScanOnStartup: boolean;
@@ -72,7 +72,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   startMinimized: false,
   xboxGuideGlobal: true,
   keepInTray: true,
-  ecoModeOnGameLaunch: true,
+  hideOnGameLaunch: false,
   reopenAfterGameExit: false,
   autoTrackPlaytime: true,
   autoScanOnStartup: true,
