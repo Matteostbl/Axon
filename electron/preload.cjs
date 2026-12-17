@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('komaWindow', {
   isNativeApp: true,
+  appVersion: process.argv.findLast(arg => arg.startsWith('--axon-version='))?.slice('--axon-version='.length),
   minimize: () => ipcRenderer.invoke('koma:window-minimize'),
   toggleMaximize: () => ipcRenderer.invoke('koma:window-toggle-maximize'),
   close: () => ipcRenderer.invoke('koma:window-close'),

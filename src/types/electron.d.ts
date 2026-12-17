@@ -352,6 +352,7 @@ export interface LibraryCachePayload {
 
 export interface KomaNativeWindowBridge {
   isNativeApp: boolean;
+  readonly appVersion?: string;
   minimize: () => Promise<void>;
   toggleMaximize: () => Promise<boolean>;
   close: () => Promise<void>;

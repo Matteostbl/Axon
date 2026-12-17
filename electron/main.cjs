@@ -581,6 +581,7 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: [`--axon-version=${app.getVersion()}`],
       contextIsolation: true,
       nodeIntegration: false,
       nodeIntegrationInWorker: false,

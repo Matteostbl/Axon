@@ -1,3 +1,4 @@
+import { appVersion } from '../services/appVersion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useGamepad, type GamepadAction } from '../hooks/useGamepad';
@@ -310,7 +311,7 @@ export function SettingsModal({
     setConfirmReset(false);
     void window.komaWindow?.updaterGetState?.().then((st) => {
       if (active && st) setUpdaterState(st);
-    });
+    }).catch(() => { if (active) setUpdaterState(null); });
     void window.komaWindow?.getShortcutStatus?.().then((st) => {
       if (active && st) setShortcutStatus(st);
     });
@@ -610,7 +611,7 @@ export function SettingsModal({
 
               <div className="flex items-center gap-2 px-2 text-[11px] font-medium text-white/40">
                 <KomaLogo size={16} />
-                <span>AXON • v{updaterState?.currentVersion || '1.1.0'}</span>
+                <span>AXON • v{appVersion}</span>
               </div>
             </aside>
 
@@ -1773,7 +1774,7 @@ export function SettingsModal({
                               {t.updatesTitle}
                             </span>
                             <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white/75">
-                              v{updaterState?.currentVersion || '1.1.0'}
+                              v{appVersion}
                             </span>
                             {updaterState && (
                               <span
