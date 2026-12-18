@@ -28,7 +28,7 @@ contextBridge.exposeInMainWorld('komaWindow', {
   dataImport: () => ipcRenderer.invoke('koma:data-import'),
   wrappedOverview: () => ipcRenderer.invoke('koma:wrapped-overview'),
   wrappedReport: (year) => ipcRenderer.invoke('koma:wrapped-report', year),
-  wrappedActivity: () => ipcRenderer.invoke('koma:wrapped-activity'),
+  wrappedActivity: (period, year) => ipcRenderer.invoke('koma:wrapped-activity', period, year),
   updaterGetState: () => ipcRenderer.invoke('koma:updater-get-state'),
   updaterCheck: () => ipcRenderer.invoke('koma:updater-check'),
   updaterDownload: () => ipcRenderer.invoke('koma:updater-download'),

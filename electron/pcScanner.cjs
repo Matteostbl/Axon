@@ -437,6 +437,13 @@ function scanGogGames() {
   return games;
 }
 
+// Riot registers the patch channel as part of the install path for TFT.
+function riotScanRoot(gameDir) {
+  const dir = path.win32.normalize(gameDir);
+  const product = path.win32.basename(dir).toLowerCase() === 'live' ? path.win32.dirname(dir) : dir;
+  return path.win32.dirname(product);
+}
+
 function scanRiotGames() {
   const games = [];
   const seen = new Set();
@@ -456,7 +463,7 @@ function scanRiotGames() {
         for (const gameDir of Object.keys(parsed.associated_client)) {
           const normDir = path.normalize(gameDir);
           if (fs.existsSync(normDir)) {
-            riotDirs.add(path.dirname(normDir));
+            riotDirs.add(riotScanRoot(normDir));
           }
         }
       }
@@ -469,7 +476,7 @@ function scanRiotGames() {
     if (fs.existsSync(fallback)) riotDirs.add(fallback);
   }
 
-  const ignoredRiotFolders = new Set(['riot client', 'riot vanguard']);
+  const ignoredRiotFolders = new Set(['riot client', 'riot vanguard', 'live']);
 
   for (const rootDir of riotDirs) {
     let entries = [];
@@ -485,7 +492,9 @@ function scanRiotGames() {
       if (ignoredRiotFolders.has(lower) || seen.has(lower)) continue;
 
       const gamePath = path.join(rootDir, entry.name);
-      const clientExe = path.join(gamePath, 'LeagueClient.exe');
+      const clientExe = lower === 'teamfight tactics'
+        ? path.join(gamePath, 'Live', 'TFTClient.exe')
+        : path.join(gamePath, 'LeagueClient.exe');
       const exePath = fs.existsSync(clientExe)
         ? clientExe
         : findBestExecutable(gamePath, entry.name);
@@ -2063,6 +2072,8 @@ async function fetchBackloggdCoverBySlug(slug) {
 }
 
 module.exports = {
+  riotScanRoot,
+  scanRiotGames,
   scanInstalledPcGames,
   launchPcGame,
   fetchSteamAchievementsForApp,

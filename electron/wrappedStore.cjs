@@ -515,11 +515,66 @@ class WrappedStore {
   }
 
   /**
-   * Computes a complete Wrapped analytics report for a given year (ready for 2027+ UI).
+   * Build a read-only dashboard from dated playtime. Never distribute imported lifetime hours.
    */
-  computeWrappedReport(yearInput) {
+  getStats(period, year, now = new Date()) {
+    const summary = this.getRecentActivitySummary(now);
+    const y = period === 'year' && Number.isInteger(year) && year >= 1900 && year <= now.getFullYear()
+      ? year : now.getFullYear();
+    const day = offset => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).getTime();
+    const start = period === 'alltime' ? 0 : period === 'year'
+      ? new Date(y, 0, 1).getTime() : day(period === 'month' ? -29 : -6);
+    const end = Math.min(now.getTime(), new Date(y + 1, 0, 1).getTime());
+    const from = getLocalDateKey(start);
+    const through = getLocalDateKey(end - 1);
+    const data = createEmptyYear(y);
+    // Daily totals include tracked slices, even when the session began before the range.
+    for (const archive of Object.values(this.db.years)) {
+      for (const [key, rec] of Object.entries(archive.daily || {})) {
+        if (key < from || key > through || !rec.totalSeconds) continue;
+        data.daily[key] = rec;
+        data.totalSeconds += rec.totalSeconds;
+        data.byWeekday[getLocalIsoWeekday(new Date(key + 'T12:00:00'))] += rec.totalSeconds;
+        const month = data.byMonth[key.slice(5, 7)] ??= {totalSeconds: 0, sessions: 0, games: {}};
+        month.totalSeconds += rec.totalSeconds;
+        month.sessions += rec.sessions || 0;
+        for (const [id, seconds] of Object.entries(rec.games || {})) {
+          if (seconds <= 0) continue;
+          const meta = archive.games?.[id] || this.db.gamesCatalog?.[id] || {};
+          const game = data.games[id] ??= {title: meta.title, platform: meta.platform, totalSeconds: 0, sessions: 0, daysPlayed: []};
+          game.totalSeconds += seconds;
+          game.daysPlayed.push(key);
+          month.games[id] = (month.games[id] || 0) + seconds;
+        }
+      }
+      // Clip before ranking, counting or limiting the recent feed.
+      for (const session of archive.sessions || []) {
+        const startedAt = Math.max(start, session.startedAt);
+        const endedAt = Math.min(end, session.endedAt);
+        if (!(endedAt > startedAt)) continue;
+        const durationSeconds = Math.min(session.durationSeconds, Math.round((endedAt - startedAt) / 1000));
+        if (!(durationSeconds > 0)) continue;
+        const entry = {...session, startedAt, endedAt, durationSeconds, dateKey: getLocalDateKey(startedAt)};
+        data.sessions.push(entry);
+        data.totalSessions++;
+        const game = data.games[entry.gameId];
+        if (game) game.sessions++;
+        if (durationSeconds > (data.longestSession?.durationSeconds || 0)) {
+          data.longestSession = {...entry, sessionId: entry.id};
+        }
+        for (const slice of splitIntervalByLocalHour(startedAt, endedAt)) data.byHour[slice.hour] += slice.seconds;
+      }
+    }
+    const report = this.computeWrappedReport(y, data);
+    let streak = 0;
+    for (let i = data.daily[getLocalDateKey(day(0))] ? 0 : -1; data.daily[getLocalDateKey(day(i))]; i--) streak++;
+    return {...summary, report, currentStreakDays: streak,
+      recentSessions: data.sessions.sort((a,b) => b.endedAt - a.endedAt).slice(0,12)};
+  }
+
+  computeWrappedReport(yearInput, aggregate) {
     const yearKey = String(yearInput || new Date().getFullYear());
-    const yr = this.db.years[yearKey];
+    const yr = aggregate ?? this.db.years[yearKey];
     if (!yr) {
       return {
         year: Number(yearKey),
@@ -637,9 +692,7 @@ class WrappedStore {
    * Computes a compact Recent Activity summary (last 7 days + current month + active streak)
    * directly from wrapped-history.json for the daily Activity Modal.
    */
-  getRecentActivitySummary() {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  getRecentActivitySummary(now = new Date()) {
     const currentYearKey = String(now.getFullYear());
     const currentMonthKey = pad2(now.getMonth() + 1);
 
@@ -650,7 +703,7 @@ class WrappedStore {
     const last7GameTotals = {};
 
     for (let offset = 6; offset >= 0; offset--) {
-      const dayMs = todayStart - offset * 86_400_000;
+      const dayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset).getTime();
       const d = new Date(dayMs);
       const yKey = String(d.getFullYear());
       const dateKey = `${yKey}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -727,7 +780,7 @@ class WrappedStore {
     // 3. Current consecutive day streak (counting backwards from today or yesterday)
     let currentStreakDays = 0;
     for (let offset = 0; offset < 366; offset++) {
-      const dayMs = todayStart - offset * 86_400_000;
+      const dayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset).getTime();
       const d = new Date(dayMs);
       const yKey = String(d.getFullYear());
       const dateKey = `${yKey}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -747,7 +800,7 @@ class WrappedStore {
     // 4. Previous 7 days total (days 7..13 ago) for week-over-week comparison
     let previous7TotalSeconds = 0;
     for (let offset = 13; offset >= 7; offset--) {
-      const dayMs = todayStart - offset * 86_400_000;
+      const dayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset).getTime();
       const d = new Date(dayMs);
       const yKey = String(d.getFullYear());
       const dateKey = `${yKey}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -760,7 +813,7 @@ class WrappedStore {
     let last30TotalSessions = 0;
     const last30GameTotals = {};
     for (let offset = 29; offset >= 0; offset--) {
-      const dayMs = todayStart - offset * 86_400_000;
+      const dayMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset).getTime();
       const d = new Date(dayMs);
       const yKey = String(d.getFullYear());
       const dateKey = `${yKey}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

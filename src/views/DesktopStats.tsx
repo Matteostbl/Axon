@@ -183,33 +183,28 @@ export const DesktopStats = memo(function DesktopStats({
   const [period, setPeriod] = useState<StatsPeriod>('week');
 
   const [activity, setActivity] = useState<RecentActivitySummary | null>(null);
-  const [yearReport, setYearReport] = useState<WrappedYearReport | null>(null);
+  const report = activity?.report;
   const [hoveredBarKey, setHoveredBarKey] = useState<string | null>(null);
   const [hoveredHeatCell, setHoveredHeatCell] = useState<HeatmapCell | null>(null);
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
-  const [topListMode, setTopListMode] = useState<'period' | 'alltime'>('period');
+
 
   // Load real backend analytics from wrapped-history.json
   useEffect(() => {
     let active = true;
-    void window.komaWindow?.wrappedActivity?.().then((res) => {
+    const refresh = () => window.komaWindow?.wrappedActivity?.(period, selectedYear).then((res) => {
       if (!active || !res) return;
       setActivity(res);
     });
+    void refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    const off = window.komaWindow?.onSessionRecorded?.(() => { void refresh(); });
     return () => {
       active = false;
+      window.clearInterval(timer);
+      off?.();
     };
-  }, [games.length]);
-
-  useEffect(() => {
-    let active = true;
-    void window.komaWindow?.wrappedReport?.(selectedYear).then((rep) => {
-      if (active && rep) setYearReport(rep);
-    });
-    return () => {
-      active = false;
-    };
-  }, [selectedYear, games.length]);
+  }, [selectedYear, period, games.length]);
 
   const fr = language === 'fr';
   const weekdays = fr ? WEEKDAYS_FR : WEEKDAYS_EN;
@@ -291,11 +286,6 @@ export const DesktopStats = memo(function DesktopStats({
       .filter((g) => g.playtimeHours > 0)
       .sort((a, b) => b.playtimeHours - a.playtimeHours);
 
-    const avgSessionAll = (() => {
-      const withAvg = visible.filter((g) => g.avgSessionMinutes > 0);
-      if (withAvg.length === 0) return 0;
-      return Math.round(withAvg.reduce((a, g) => a + g.avgSessionMinutes, 0) / withAvg.length);
-    })();
 
     return {
       totalGames,
@@ -318,26 +308,14 @@ export const DesktopStats = memo(function DesktopStats({
       avgCompletionPct: gamesWithAch > 0 ? Math.round(completionSum / gamesWithAch) : 0,
       perfectGames,
       topAllTime,
-      avgSessionAll,
     };
   }, [games]);
 
-  // Week-over-week growth calculation
-  const weekDelta = useMemo(() => {
-    const cur = activity?.last7TotalSeconds ?? 0;
-    const prev = activity?.previous7TotalSeconds ?? 0;
-    if (prev <= 0) return cur > 0 ? { label: fr ? 'Nouveau' : 'New', positive: true } : null;
-    const pct = Math.round(((cur - prev) / prev) * 100);
-    return {
-      label: `${pct >= 0 ? '+' : ''}${pct}%`,
-      positive: pct >= 0,
-    };
-  }, [activity, fr]);
 
   // Heatmap grid for selected year
   const heatmap = useMemo(
-    () => buildYearHeatmapWeeks(selectedYear, yearReport?.dailyHeatmap),
-    [selectedYear, yearReport]
+    () => buildYearHeatmapWeeks(selectedYear, report?.dailyHeatmap),
+    [selectedYear, report]
   );
 
   const heatmapMaxSec = useMemo(() => {
@@ -361,17 +339,17 @@ export const DesktopStats = memo(function DesktopStats({
   };
 
   // Weekday & Hourly profiles
-  const weekdayTotals = yearReport?.weekdayBreakdown ?? [0, 0, 0, 0, 0, 0, 0];
+  const weekdayTotals = report?.weekdayBreakdown ?? [0, 0, 0, 0, 0, 0, 0];
   const weekdaySum = weekdayTotals.reduce((a, b) => a + b, 0);
   const weekdayMax = Math.max(60, ...weekdayTotals);
   const topWeekdayIdx = weekdaySum > 0 ? weekdayTotals.indexOf(Math.max(...weekdayTotals)) : -1;
 
-  const hourlyTotals = yearReport?.hourlyProfile ?? Array.from({ length: 24 }, () => 0);
+  const hourlyTotals = report?.hourlyProfile ?? Array.from({ length: 24 }, () => 0);
   const hourlySum = hourlyTotals.reduce((a, b) => a + b, 0);
   const hourlyMax = Math.max(60, ...hourlyTotals);
   const peakHour = hourlySum > 0 ? hourlyTotals.indexOf(Math.max(...hourlyTotals)) : -1;
 
-  const archetype = getArchetypeCopy(yearReport?.playerArchetype, language);
+  const archetype = getArchetypeCopy(report?.playerArchetype, language);
 
   // Available years list
   const availableYears = useMemo(() => {
@@ -379,9 +357,9 @@ export const DesktopStats = memo(function DesktopStats({
     return Array.from(set).sort((a, b) => b - a);
   }, [activity, currentYear]);
 
-  // Period-specific Top Games list (with clean fallback to All-Time when toggled or period is empty)
+
   const periodTopGames = useMemo(() => {
-    if (topListMode === 'alltime' || period === 'alltime') {
+    if (period === 'alltime') {
       const denom = Math.max(0.1, libraryStats.totalHoursAllTime);
       return {
         isAllTime: true,
@@ -395,38 +373,10 @@ export const DesktopStats = memo(function DesktopStats({
         })),
       };
     }
-    if (period === 'week') {
-      const list = activity?.topLast7Games ?? [];
-      return {
-        isAllTime: false,
-        items: list.slice(0, 8).map((x) => ({
-          gameId: x.gameId,
-          title: x.title,
-          platform: x.platform,
-          seconds: x.totalSeconds,
-          sharePercent: x.sharePercent,
-          sessions: 0,
-        })),
-      };
-    }
-    if (period === 'month') {
-      const list = activity?.topLast30Games ?? activity?.topMonthGames ?? [];
-      return {
-        isAllTime: false,
-        items: list.slice(0, 8).map((x) => ({
-          gameId: x.gameId,
-          title: x.title,
-          platform: x.platform,
-          seconds: x.totalSeconds,
-          sharePercent: x.sharePercent,
-          sessions: 0,
-        })),
-      };
-    }
-    // year
+
     return {
       isAllTime: false,
-      items: (yearReport?.topGames ?? []).slice(0, 8).map((x) => ({
+      items: (report?.topGames ?? []).slice(0, 8).map((x) => ({
         gameId: x.gameId,
         title: x.title,
         platform: x.platform,
@@ -435,12 +385,33 @@ export const DesktopStats = memo(function DesktopStats({
         sessions: x.sessions,
       })),
     };
-  }, [topListMode, period, libraryStats, activity, yearReport]);
+  }, [period, libraryStats, report]);
 
-  const activeAvgSessionSeconds =
-    yearReport?.averageSessionSeconds && yearReport.averageSessionSeconds > 0
-      ? yearReport.averageSessionSeconds
-      : libraryStats.avgSessionAll * 60;
+  const all = period === 'alltime';
+  const activeAvgSessionSeconds = report?.averageSessionSeconds ?? 0;
+  const days = period === 'week' ? activity?.last7Days : period === 'month' ? activity?.last30Days : null;
+  const periodLabel = days?.length
+    ? new Intl.DateTimeFormat(fr ? 'fr-FR' : 'en-US', {day: 'numeric', month: 'short', year: 'numeric'})
+        .formatRange(new Date(days[0].dateKey + 'T12:00:00'), new Date(days[days.length - 1].dateKey + 'T12:00:00'))
+    : period === 'year' ? String(selectedYear) : '';
+  const metrics = [
+    [fr ? 'Temps de jeu' : 'Playtime', all ? formatHours(libraryStats.totalHoursAllTime) : formatSecondsHuman(report?.totalSeconds ?? 0)],
+    ['Sessions', report?.totalSessions ?? 0],
+    [fr ? 'Jours actifs' : 'Active days', days ? (report?.activeDays ?? 0) + ' / ' + days.length : report?.activeDays ?? 0],
+    [fr ? 'Jeux joués' : 'Games played', all ? libraryStats.playedCount : report?.topGames.length ?? 0],
+  ];
+  const platforms = useMemo(() => {
+    if (all) return libraryStats.platforms;
+    const groups = new Map<string, {platform: string; count: number; hours: number}>();
+    for (const game of report?.topGames ?? []) {
+      const row = groups.get(game.platform) ?? {platform: game.platform, count: 0, hours: 0};
+      row.count++;
+      row.hours += game.totalSeconds / 3600;
+      groups.set(game.platform, row);
+    }
+    return [...groups.values()].sort((a,b) => b.hours - a.hours);
+  }, [all, libraryStats, report]);
+  const platformHours = all ? libraryStats.totalHoursAllTime : (report?.totalSeconds ?? 0) / 3600;
 
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-hidden">
@@ -470,9 +441,7 @@ export const DesktopStats = memo(function DesktopStats({
                 )}
               </div>
               <p className="mt-1 text-[13px] text-white/48">
-                {fr
-                  ? `${libraryStats.totalGames} jeux suivis · ${formatHours(libraryStats.totalHoursAllTime)} cumulées · ${libraryStats.perfectGames.length} platines`
-                  : `${libraryStats.totalGames} tracked games · ${formatHours(libraryStats.totalHoursAllTime)} total · ${libraryStats.perfectGames.length} platinums`}
+                {all ? (fr ? 'Temps de jeu importé inclus · Sessions et jours suivis par AXON' : 'Includes imported playtime · Sessions and days tracked by AXON') : periodLabel}
               </p>
             </div>
 
@@ -483,7 +452,7 @@ export const DesktopStats = memo(function DesktopStats({
                   [
                     { id: 'week', label: t.statsPeriodWeek },
                     { id: 'month', label: t.statsPeriodMonth },
-                    { id: 'year', label: `${t.statsPeriodYear} (${selectedYear})` },
+                    { id: 'year', label: selectedYear === currentYear ? `${t.statsPeriodYear} (${selectedYear})` : String(selectedYear) },
                     { id: 'alltime', label: t.statsPeriodAllTime },
                   ] as { id: StatsPeriod; label: string }[]
                 ).map((tab) => {
@@ -494,7 +463,9 @@ export const DesktopStats = memo(function DesktopStats({
                       type="button"
                       onClick={() => {
                         setPeriod(tab.id);
-                        setTopListMode(tab.id === 'alltime' ? 'alltime' : 'period');
+                        if (period !== tab.id) setActivity(null);
+                        setHoveredHeatCell(null);
+                        setHoveredHour(null);
                         setHoveredBarKey(null);
                       }}
                       className={`relative cursor-pointer rounded-[11px] px-3.5 py-2 text-xs font-semibold transition-colors ${
@@ -514,10 +485,10 @@ export const DesktopStats = memo(function DesktopStats({
                 })}
               </div>
 
-              {availableYears.length > 1 && (
+              {period === 'year' && availableYears.length > 1 && (
                 <select
                   value={selectedYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  onChange={(e) => { setActivity(null); setHoveredHeatCell(null); setSelectedYear(Number(e.target.value)); }}
                   className="h-[38px] cursor-pointer rounded-[12px] bg-white/[0.05] px-3 text-xs font-semibold text-white/90 outline-none transition hover:bg-white/[0.1]"
                 >
                   {availableYears.map((y) => (
@@ -530,167 +501,19 @@ export const DesktopStats = memo(function DesktopStats({
             </div>
           </div>
 
-          {/* ROW 1: 4 Hero Big-Data KPI Cards (Click any card to focus that period!) */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* KPI 1: This Week (7 Days) */}
-            <button
-              type="button"
-              onClick={() => {
-                setPeriod('week');
-                setTopListMode('period');
-              }}
-              className={`group relative cursor-pointer overflow-hidden rounded-[22px] p-5 text-left transition ${
-                period === 'week'
-                  ? 'bg-koma-accent/[0.15]'
-                  : 'bg-white/[0.035] hover:bg-white/[0.06]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.09em] text-white/48">
-                  {fr ? 'Cette semaine (7j)' : 'This Week (7d)'}
-                </span>
-                {weekDelta && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      weekDelta.positive
-                        ? 'bg-[#4ADE80]/15 text-[#4ADE80]'
-                        : 'bg-rose-500/15 text-rose-300'
-                    }`}
-                  >
-                    {weekDelta.label}
-                  </span>
-                )}
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {metrics.map(([label, value], i) => (
+              <div key={label} className={i === 0 ? 'rounded-[22px] bg-koma-accent/[0.12] p-5' : 'rounded-[22px] bg-white/[0.035] p-5'}>
+                <div className="flex items-center justify-between text-xs font-semibold text-white/60">
+                  {label}
+                  {i === 0 && <ClockFilledIcon size={15} className="text-koma-accent" />}
+                </div>
+                <div className="mt-2 text-[30px] font-extrabold tracking-tight text-white/95 tabular-nums">
+                  {activity || (all && (i === 0 || i === 3)) ? value : '—'}
+                </div>
               </div>
-              <div className="mt-2.5 text-[32px] leading-none font-extrabold tracking-tight text-white/95">
-                {formatSecondsHuman(activity?.last7TotalSeconds ?? 0)}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 text-xs text-white/48">
-                <span>
-                  {activity?.last7TotalSessions ?? 0}{' '}
-                  {fr ? 'sessions' : 'sessions'}
-                </span>
-                <span>·</span>
-                <span>
-                  {fr ? 'Ø ' : 'Avg '}
-                  {formatSecondsHuman(Math.round((activity?.last7TotalSeconds ?? 0) / 7))}
-                  /{fr ? 'j' : 'd'}
-                </span>
-              </div>
-            </button>
-
-            {/* KPI 2: Last 30 Days */}
-            <button
-              type="button"
-              onClick={() => {
-                setPeriod('month');
-                setTopListMode('period');
-              }}
-              className={`group relative cursor-pointer overflow-hidden rounded-[22px] p-5 text-left transition ${
-                period === 'month'
-                  ? 'bg-koma-accent/[0.15]'
-                  : 'bg-white/[0.035] hover:bg-white/[0.06]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.09em] text-white/48">
-                  {fr ? '30 derniers jours' : 'Last 30 Days'}
-                </span>
-                <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-white/65">
-                  {activity?.monthActiveDays ?? 0} {fr ? 'j actifs' : 'active d'}
-                </span>
-              </div>
-              <div className="mt-2.5 text-[32px] leading-none font-extrabold tracking-tight text-white/95">
-                {formatSecondsHuman(activity?.last30TotalSeconds ?? activity?.monthTotalSeconds ?? 0)}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 text-xs text-white/48">
-                <span>
-                  {activity?.last30TotalSessions ?? activity?.monthTotalSessions ?? 0}{' '}
-                  {fr ? 'sessions' : 'sessions'}
-                </span>
-                <span>·</span>
-                <span>
-                  {fr ? 'Ce mois : ' : 'Month: '}
-                  {formatSecondsHuman(activity?.monthTotalSeconds ?? 0)}
-                </span>
-              </div>
-            </button>
-
-            {/* KPI 3: Selected Year */}
-            <button
-              type="button"
-              onClick={() => {
-                setPeriod('year');
-                setTopListMode('period');
-              }}
-              className={`group relative cursor-pointer overflow-hidden rounded-[22px] p-5 text-left transition ${
-                period === 'year'
-                  ? 'bg-koma-accent/[0.15]'
-                  : 'bg-white/[0.035] hover:bg-white/[0.06]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.09em] text-white/48">
-                  {fr ? `Année ${selectedYear}` : `Year ${selectedYear}`}
-                </span>
-                <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-white/65">
-                  {yearReport?.activeDays ?? 0} {fr ? 'jours' : 'days'}
-                </span>
-              </div>
-              <div className="mt-2.5 text-[32px] leading-none font-extrabold tracking-tight text-white/95">
-                {formatSecondsHuman(yearReport?.totalSeconds ?? activity?.totalSecondsYear ?? 0)}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 text-xs text-white/48">
-                <span>
-                  {yearReport?.totalSessions ?? 0} {fr ? 'sessions' : 'sessions'}
-                </span>
-                <span>·</span>
-                <span>
-                  {yearReport?.topGames?.length ?? 0}{' '}
-                  {fr ? 'jeux lancés' : 'games played'}
-                </span>
-              </div>
-            </button>
-
-            {/* KPI 4: All-Time Lifetime Total */}
-            <button
-              type="button"
-              onClick={() => {
-                setPeriod('alltime');
-                setTopListMode('alltime');
-              }}
-              className={`group relative cursor-pointer overflow-hidden rounded-[22px] p-5 text-left transition ${
-                period === 'alltime'
-                  ? 'bg-koma-accent/[0.16]'
-                  : 'bg-white/[0.035] hover:bg-white/[0.06]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-[0.09em] text-koma-accent/85">
-                  {fr ? 'Total cumulé' : 'Lifetime Playtime'}
-                </span>
-                <ClockFilledIcon size={15} className="text-koma-accent" />
-              </div>
-              <div
-                className="mt-2.5 bg-clip-text text-[32px] leading-none font-extrabold tracking-tight text-transparent"
-                style={{
-                  backgroundImage: 'linear-gradient(90deg, #FFFFFF 0%, #D9CBFF 55%, #9474FD 100%)',
-                }}
-              >
-                {formatHours(libraryStats.totalHoursAllTime)}
-              </div>
-              <div className="mt-2.5 flex items-center gap-2 text-xs text-white/55">
-                <span>
-                  ≈ {libraryStats.totalDaysEquiv.toFixed(1).replace('.', ',')}{' '}
-                  {fr ? 'jours non-stop' : 'full days'}
-                </span>
-                <span>·</span>
-                <span>
-                  {libraryStats.playedCount}/{libraryStats.totalGames} {fr ? 'joués' : 'played'}
-                </span>
-              </div>
-            </button>
+            ))}
           </div>
-
           {/* ROW 2: Primary Interactive Chart (8 cols) + Player Profile & Records (4 cols) */}
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
             {/* Primary Period Chart */}
@@ -870,7 +693,7 @@ export const DesktopStats = memo(function DesktopStats({
                       </div>
                       <div className="mt-1 text-sm font-semibold text-white/90">
                         {(() => {
-                          const m = (yearReport?.monthlyBreakdown ?? []).find(
+                          const m = (report?.monthlyBreakdown ?? []).find(
                             (x) => x.monthKey === hoveredBarKey
                           );
                           if (!m) {
@@ -885,14 +708,14 @@ export const DesktopStats = memo(function DesktopStats({
                       </div>
                     </div>
                     <span className="rounded-full bg-white/[0.05] px-3 py-1 text-xs font-semibold text-white/70">
-                      {formatSecondsHuman(yearReport?.totalSeconds ?? 0)}
+                      {formatSecondsHuman(report?.totalSeconds ?? 0)}
                     </span>
                   </div>
 
                   {(() => {
                     const months =
-                      yearReport?.monthlyBreakdown?.length === 12
-                        ? yearReport.monthlyBreakdown
+                      report?.monthlyBreakdown?.length === 12
+                        ? report.monthlyBreakdown
                         : Array.from({ length: 12 }, (_, idx) => ({
                             month: idx + 1,
                             monthKey: String(idx + 1).padStart(2, '0'),
@@ -1074,9 +897,9 @@ export const DesktopStats = memo(function DesktopStats({
                     {fr ? 'Style de joueur' : 'Player Archetype'}
                   </div>
                   <div className="mt-1 text-lg font-extrabold text-white/95">
-                    {archetype.title}
+                    {hourlySum ? archetype.title : '—'}
                   </div>
-                  <div className="mt-0.5 text-xs text-white/55">{archetype.subtitle}</div>
+                  <div className="mt-0.5 text-xs text-white/55">{hourlySum ? archetype.subtitle : t.activityEmpty}</div>
                 </div>
               </div>
 
@@ -1092,7 +915,7 @@ export const DesktopStats = memo(function DesktopStats({
                   </div>
                   <div className="mt-0.5 text-[10px] text-white/40">
                     {fr ? 'Record : ' : 'Best: '}
-                    {yearReport?.streaks?.longestStreakDays ?? 0} {fr ? 'j' : 'd'}
+                    {report?.streaks?.longestStreakDays ?? 0} {fr ? 'j' : 'd'}
                   </div>
                 </div>
 
@@ -1117,26 +940,26 @@ export const DesktopStats = memo(function DesktopStats({
                     <span className="text-[10px] font-semibold tracking-[0.08em] text-white/45">
                       {fr ? 'Session marathon record' : 'Longest Marathon Session'}
                     </span>
-                    {yearReport?.longestSession && (
+                    {report?.longestSession && (
                       <span className="text-[10px] font-semibold text-koma-accent">
-                        {formatSecondsHuman(yearReport.longestSession.durationSeconds)}
+                        {formatSecondsHuman(report.longestSession.durationSeconds)}
                       </span>
                     )}
                   </div>
-                  {yearReport?.longestSession ? (
+                  {report?.longestSession ? (
                     <button
                       type="button"
                       onClick={() => {
-                        const g = gameById.get(yearReport.longestSession!.gameId);
+                        const g = gameById.get(report.longestSession!.gameId);
                         if (g) onSelectGame(g);
                       }}
                       className="mt-1 flex w-full cursor-pointer items-center justify-between text-left transition hover:opacity-85"
                     >
                       <span className="truncate text-sm font-bold text-white/95">
-                        {yearReport.longestSession.title}
+                        {report.longestSession.title}
                       </span>
                       <span className="ml-2 shrink-0 text-[11px] text-white/45">
-                        {formatDateKeyReadable(yearReport.longestSession.dateKey, language)}
+                        {formatDateKeyReadable(report.longestSession.dateKey, language)}
                       </span>
                     </button>
                   ) : (
@@ -1152,6 +975,7 @@ export const DesktopStats = memo(function DesktopStats({
           </div>
 
           {/* ROW 3: Full-Year 52-Week Activity Heatmap */}
+          {period === 'year' && (
           <div className="rounded-[24px] bg-white/[0.035] p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1170,8 +994,8 @@ export const DesktopStats = memo(function DesktopStats({
                           : ''
                       }`
                     : fr
-                      ? `${yearReport?.activeDays ?? 0} jours actifs en ${selectedYear} · Survole une case pour inspecter la journée`
-                      : `${yearReport?.activeDays ?? 0} active days in ${selectedYear} · Hover any cell to inspect`}
+                      ? `${report?.activeDays ?? 0} jours actifs en ${selectedYear} · Survole une case pour inspecter la journée`
+                      : `${report?.activeDays ?? 0} active days in ${selectedYear} · Hover any cell to inspect`}
                 </div>
               </div>
 
@@ -1246,6 +1070,7 @@ export const DesktopStats = memo(function DesktopStats({
               </div>
             </div>
           </div>
+          )}
 
           {/* ROW 4: Weekly Rhythm (Mon-Sun) + 24h Circadian Clock */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -1262,8 +1087,7 @@ export const DesktopStats = memo(function DesktopStats({
                         ? `Jour favori : ${weekdaysLong[topWeekdayIdx]} (${Math.round((weekdayTotals[topWeekdayIdx] / weekdaySum) * 100)}%)`
                         : `Favorite day: ${weekdaysLong[topWeekdayIdx]} (${Math.round((weekdayTotals[topWeekdayIdx] / weekdaySum) * 100)}%)`
                       : fr
-                        ? `Répartition hebdomadaire · ${selectedYear}`
-                        : `Weekly pattern · ${selectedYear}`}
+                        ? 'Aucune activité' : 'No activity'}
                   </div>
                 </div>
               </div>
@@ -1393,44 +1217,13 @@ export const DesktopStats = memo(function DesktopStats({
                   </div>
                 </div>
 
-                {period !== 'alltime' && (
-                  <div className="flex items-center gap-1 rounded-full bg-white/[0.045] p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setTopListMode('period')}
-                      className={`cursor-pointer rounded-full px-2.5 py-1 font-semibold transition ${
-                        topListMode === 'period'
-                          ? 'bg-white/95 text-[#07080B]'
-                          : 'text-white/55 hover:text-white'
-                      }`}
-                    >
-                      {fr ? 'Période' : 'Period'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTopListMode('alltime')}
-                      className={`cursor-pointer rounded-full px-2.5 py-1 font-semibold transition ${
-                        topListMode === 'alltime'
-                          ? 'bg-white/95 text-[#07080B]'
-                          : 'text-white/55 hover:text-white'
-                      }`}
-                    >
-                      {fr ? 'Tout temps' : 'All-Time'}
-                    </button>
-                  </div>
-                )}
+
               </div>
 
               {periodTopGames.items.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-12 text-center">
                   <p className="text-xs text-white/45">{t.activityEmpty}</p>
-                  <button
-                    type="button"
-                    onClick={() => setTopListMode('alltime')}
-                    className="mt-3 cursor-pointer rounded-full bg-white/[0.07] px-3.5 py-1.5 text-xs font-semibold text-white/85 transition hover:bg-white/[0.14]"
-                  >
-                    {fr ? 'Voir le Top Tout temps' : 'View All-Time Top'}
-                  </button>
+
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -1503,9 +1296,9 @@ export const DesktopStats = memo(function DesktopStats({
 
                 {/* Multi-Segment Bar */}
                 <div className="mt-4 flex h-[10px] w-full overflow-hidden rounded-full bg-white/[0.06]">
-                  {libraryStats.platforms.map((p) => {
-                    const denom = libraryStats.totalHoursAllTime > 0 ? libraryStats.totalHoursAllTime : libraryStats.totalGames;
-                    const val = libraryStats.totalHoursAllTime > 0 ? p.hours : p.count;
+                  {platforms.map((p) => {
+                    const denom = platformHours > 0 ? platformHours : all ? libraryStats.totalGames : 0;
+                    const val = platformHours > 0 ? p.hours : p.count;
                     const pct = denom > 0 ? (val / denom) * 100 : 0;
                     if (pct < 0.8) return null;
                     const meta = PLATFORM_META[p.platform] ?? PLATFORM_META.local;
@@ -1522,11 +1315,11 @@ export const DesktopStats = memo(function DesktopStats({
 
                 {/* Platform Legend Rows */}
                 <div className="mt-4 space-y-2.5">
-                  {libraryStats.platforms.slice(0, 6).map((p) => {
+                  {platforms.slice(0, 6).map((p) => {
                     const meta = PLATFORM_META[p.platform] ?? PLATFORM_META.local;
                     const share =
-                      libraryStats.totalHoursAllTime > 0
-                        ? Math.round((p.hours / libraryStats.totalHoursAllTime) * 1000) / 10
+                      platformHours > 0
+                        ? Math.round((p.hours / platformHours) * 1000) / 10
                         : 0;
                     return (
                       <div key={p.platform} className="flex items-center justify-between text-xs">
@@ -1551,6 +1344,7 @@ export const DesktopStats = memo(function DesktopStats({
               </div>
 
               {/* Backlog Health Ring + Solo vs Multi + Storage */}
+          {all && (
               <div className="rounded-[24px] bg-white/[0.035] p-6">
                 <div className="text-[11px] font-semibold tracking-[0.1em] text-white/45">
                   {fr ? 'Bibliothèque & Backlog' : 'Library & Backlog Health'}
@@ -1648,12 +1442,14 @@ export const DesktopStats = memo(function DesktopStats({
                   );
                 })()}
               </div>
+          )}
             </div>
           </div>
 
           {/* ROW 6: 100% Platinums & Achievements Showcase (6 cols) + Recent Sessions Feed (6 cols) */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className={all ? "grid grid-cols-1 gap-5 lg:grid-cols-2" : ""}>
             {/* Achievements & Platinums */}
+          {all && (
             <div className="rounded-[24px] bg-white/[0.035] p-6">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -1733,6 +1529,7 @@ export const DesktopStats = memo(function DesktopStats({
                 </div>
               )}
             </div>
+          )}
 
             {/* Recent Chronological Sessions Feed */}
             <div className="rounded-[24px] bg-white/[0.035] p-6">

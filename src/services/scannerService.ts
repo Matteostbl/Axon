@@ -1,3 +1,4 @@
+import { withoutRiotChannel } from './riotCache';
 import { isNonSoloGame, STEAM_ENRICHMENTS, TITLE_ENRICHMENTS } from '../data/mockGames';
 import {
   DEFAULT_ADVANCED_FILTERS,
@@ -682,7 +683,7 @@ export function loadFastSyncLibraryCache(): LibraryCachePayload | null {
   try {
     const raw = localStorage.getItem(FAST_CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as LibraryCachePayload;
+    return withoutRiotChannel(JSON.parse(raw) as LibraryCachePayload);
   } catch {
     return null;
   }
@@ -692,7 +693,7 @@ export async function loadCachedLibrary(): Promise<LibraryCachePayload | null> {
   if (window.komaWindow?.loadLibraryCache) {
     try {
       const disk = await window.komaWindow.loadLibraryCache();
-      if (disk && Array.isArray(disk.games) && disk.games.length > 0) return disk;
+      if (disk && Array.isArray(disk.games) && disk.games.length > 0) return withoutRiotChannel(disk);
     } catch {
       // fall back to localStorage
     }

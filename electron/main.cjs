@@ -1271,7 +1271,8 @@ secureHandle('koma:wrapped-report', (_event, year) => {
   return getWrappedStore().computeWrappedReport(year);
 });
 
-secureHandle('koma:wrapped-activity', () => {
+secureHandle('koma:wrapped-activity', (_event, period, year) => {
+  if (['week', 'month', 'year', 'alltime'].includes(period)) return getWrappedStore().getStats(period, year);
   return getWrappedStore().getRecentActivitySummary();
 });
 

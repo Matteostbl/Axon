@@ -274,6 +274,7 @@ export interface WrappedYearReport {
 }
 
 export interface RecentActivitySummary {
+  report?: WrappedYearReport;
   year: number;
   month: number;
   last7Days: RecentActivityDay[];
@@ -445,7 +446,7 @@ export interface KomaNativeWindowBridge {
     currentYearSessions: number;
   }>;
   wrappedReport?: (year?: number) => Promise<WrappedYearReport>;
-  wrappedActivity?: () => Promise<RecentActivitySummary>;
+  wrappedActivity?: (period?: string, year?: number) => Promise<RecentActivitySummary>;
   updaterGetState?: () => Promise<KomaUpdaterState | null>;
   updaterCheck?: () => Promise<KomaUpdaterState | null>;
   updaterDownload?: () => Promise<{ ok: boolean; error?: string; state?: KomaUpdaterState }>;
