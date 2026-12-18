@@ -1,4 +1,4 @@
-const { visiblePids, closeGame } = require('./gameWindow.cjs');
+const { visiblePids, processImage, closeGame } = require('./gameWindow.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -90,18 +90,20 @@ const GENERIC_BARE_EXES = new Set([
 ]);
 
 // Known process aliases for popular non-Steam & multi-launcher titles
+const TFT_EXE = 'tftclient-win64-shipping.exe';
 const KNOWN_TITLE_ALIASES = [
   {
     match: LEAGUE_TITLE,
     exes: ['league of legends.exe'],
   },
-  { match: /\bteamfight tactics\b/i, exes: ['league of legends.exe'], preferOnlyWhenLaunched: true },
+  { match: /\bteamfight tactics\b/i, exes: [TFT_EXE, 'league of legends.exe'], preferOnlyWhenLaunched: true },
+  { match: /star wars.*galactic racer/i, exes: ['swgr-win64-shipping.exe'] },
   { match: /\bvalorant\b/i, exes: ['valorant-win64-shipping.exe', 'valorant.exe'] },
   { match: /\bgrand theft auto v\b|\bgta v\b|\bgta 5\b/i, exes: ['gta5_enhanced.exe', 'gta5.exe', 'playgtav.exe'] },
   { match: /\bgrand theft auto vi\b|\bgta vi\b|\bgta 6\b/i, exes: ['gta6.exe', 'gtavi.exe'] },
   { match: /\bred dead redemption 2\b|\brdr2\b/i, exes: ['rdr2.exe'] },
   { match: /\boverwatch\b/i, exes: ['overwatch.exe'] },
-  { match: /\bea sports fc.*27\b/i, exes: ['fc27.exe'] },
+  { match: /\bea sports fc.*27\b/i, exes: ['fc27.exe', 'fc27_trial.exe', 'fc27_showcase.exe'] },
   { match: /\bea sports fc.*26\b/i, exes: ['fc26.exe'] },
   { match: /\bea sports fc.*25\b/i, exes: ['fc25.exe'] },
   { match: /\bresident evil requiem\b/i, exes: ['re9.exe', 'requiem.exe'] },
@@ -117,6 +119,23 @@ const KNOWN_TITLE_ALIASES = [
   { match: /\bzenless zone zero\b/i, exes: ['zenlesszonezero.exe'] },
   { match: /\bwuthering waves\b/i, exes: ['client-win64-shipping.exe'] },
 ];
+
+const AUXILIARY = /launcher|crash|helper|browser|reporter|overlay|unins|updater|installer|anticheat|redist|setup|bootstrap|prereq|cleanup|touchup|cefsubprocess/i;
+
+function matchesGamePath(game, proc) {
+  const file = proc.pathLower;
+  if (!file || AUXILIARY.test(proc.nameLower)) return false;
+  if (game.exePath === file) return true;
+  // A shortcut can live in a shared folder. Only infer another game binary
+  // inside a dedicated game folder, never from a sibling app in Downloads.
+  const dir = game.installDir;
+  if (!dir || !file.startsWith(dir) || !path.win32.isAbsolute(dir) ||
+      dir === path.win32.parse(dir).root ||
+      /^(games|jeux|desktop|downloads|documents|common|steamapps|program files( \(x86\))?|windows|system32|users)$/i.test(path.win32.basename(dir))) return false;
+  if (game.platform === 'riot' || game.platform === 'emulator') return false;
+  if (game.manual && !/-shipping\.exe$/i.test(proc.nameLower) && !file.slice(dir.length).includes('\\')) return false;
+  return !GENERIC_BARE_EXES.has(proc.nameLower) || proc.nameLower === 'game.exe';
+}
 
 const LAUNCH_GRACE_MS = 65_000;
 const EXIT_MISSES = 2;
@@ -263,6 +282,7 @@ class PlaytimeTracker {
           title: g.title || g.id,
           platform: g.platform || 'local',
           steamAppId: g.steamAppId || undefined,
+          manual: g.source === 'manual',
           installDir,
           exeName,
           exePath: g.executablePath ? path.normalize(g.executablePath).toLowerCase() : '',
@@ -475,15 +495,22 @@ class PlaytimeTracker {
         }
       }
 
+      // Standalone TFT has its own game binary. Older builds share LoL only after an explicit launch.
+      if (game.aliases.includes(TFT_EXE) && processes.some(p => p.nameLower === TFT_EXE)) {
+        const tft = claimFirst(p => p.nameLower === TFT_EXE);
+        if (tft) {
+          matches.push({ game, processName: tft.name });
+        }
+        continue;
+      }
+
       // 2. Full path inside game.installDir (catches launchers spawning child game binaries!)
-      if (game.installDir && game.installDir.length >= 6) {
+      if (game.installDir || game.exePath) {
         if (!game.preferOnlyWhenLaunched || isPreferred) {
-          const hit = claimFirst(
-            (p) =>
-              p.pathLower &&
-              !IGNORED_SUBPROCESS_EXES.has(p.nameLower) &&
-              p.pathLower.startsWith(game.installDir)
-          );
+          const hit = claimFirst(p => matchesGamePath(game, p) &&
+            (p.pathLower === game.exePath || !this.games.some(other =>
+              other !== game && (other.exePath === p.pathLower ||
+                (other.installDir.length > game.installDir.length && p.pathLower.startsWith(other.installDir))))));
           if (hit) {
             matches.push({ game, processName: hit.name });
             continue;
@@ -498,7 +525,8 @@ class PlaytimeTracker {
         !GENERIC_BARE_EXES.has(game.exeName)
       ) {
         if (!game.preferOnlyWhenLaunched || isPreferred) {
-          const hit = claimFirst((p) => p.nameLower === game.exeName);
+          const hit = claimFirst((p) => p.nameLower === game.exeName &&
+            (!p.pathLower || !game.exePath || p.pathLower === game.exePath));
           if (hit) {
             matches.push({ game, processName: hit.name });
             continue;
@@ -644,7 +672,7 @@ class PlaytimeTracker {
       processes.push({
         name,
         nameLower: lower,
-        pathLower: fullPath.toLowerCase(),
+        pathLower: fullPath ? path.win32.normalize(fullPath).toLowerCase() : '',
       });
     }
 
@@ -717,6 +745,36 @@ class PlaytimeTracker {
     this.updateWatcherCadence();
   }
 
+  handleTaskList(stdout, getWindows = visiblePids, getImage = processImage) {
+    const lines = [];
+    const seen = new Set();
+    const pids = new Map();
+    const ambiguous = new Set();
+    const windows = getWindows();
+    for (const raw of stdout.split(/\r?\n/)) {
+      const row = /^"([^"]+\.exe)","(\d+)"/i.exec(raw);
+      if (!row) continue;
+      const exe = row[1];
+      const lower = exe.toLowerCase();
+      const pid = Number(row[2]);
+      if (seen.has(lower)) ambiguous.add(lower);
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      let file = '';
+      if (windows?.has(pid) && !IGNORED_SUBPROCESS_EXES.has(lower) && !AUXILIARY.test(lower)) {
+        const image = getImage(pid);
+        if (image && path.win32.basename(image).toLowerCase() === lower) file = image;
+      }
+      if (!seen.has(lower) || file) {
+        pids.set(lower, pid);
+        lines.push(exe + '|' + file);
+      }
+      seen.add(lower);
+    }
+    // Never close a process based on an ambiguous filename.
+    for (const exe of ambiguous) pids.delete(exe);
+    if (seen.size) this.handleSnapshot(lines, pids, windows);
+  }
+
   pollProcessesOnce() {
     if (!this.running || !this.enabled || process.platform !== 'win32') {
       if (this.running) {
@@ -725,7 +783,6 @@ class PlaytimeTracker {
       return;
     }
 
-    // Use official Microsoft-signed tasklist.exe directly (ZERO PowerShell, ZERO csc.exe, ZERO OpenProcess anti-cheat flags!)
     const tasklistExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe');
     execFile(
       tasklistExe,
@@ -733,27 +790,7 @@ class PlaytimeTracker {
       { windowsHide: true, timeout: 4000, maxBuffer: 2 * 1024 * 1024 },
       (err, stdout) => {
         if (!err && stdout) {
-          const lines = [];
-          const seen = new Set();
-          const pids = new Map();
-          const ambiguous = new Set();
-          for (const raw of stdout.split(/\r?\n/)) {
-            if (!raw || raw[0] !== '"') continue;
-            const endQuote = raw.indexOf('"', 1);
-            if (endQuote <= 1) continue;
-            const exe = raw.slice(1, endQuote).trim();
-            if (!exe || exe.length <= 4) continue;
-            const lower = exe.toLowerCase();
-            const pid = Number(raw.slice(endQuote + 3).split('"',1)[0]);
-            if (seen.has(lower)) { ambiguous.add(lower); continue; }
-            if (Number.isSafeInteger(pid) && pid > 0) pids.set(lower,pid);
-            seen.add(lower);
-            lines.push(`${exe}|`);
-          }
-          // Never choose between multiple instances by filename alone.
-          for (const exe of ambiguous) pids.delete(exe);
-          const windows = pids.has('astrohybrid.exe') ? visiblePids() : null;
-          if (seen.size) this.handleSnapshot(lines, pids, windows);
+          this.handleTaskList(stdout);
         }
 
         if (this.running) {

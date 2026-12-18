@@ -41,6 +41,10 @@ function visiblePids() {
     return rows?.length ? new Set(rows.map(w=>w.pid)) : null;
   } catch { return null; }
 }
+// Query only the executable path of a visible window, never its title or command line.
+function processImage(pid) {
+  try { return win32().image(pid); } catch { return ''; }
+}
 function closeGame(game, session, getApi=win32) {
   if (!game || !session?.pid || session.pid === process.pid || session.misses) return false;
   const name = session.processName.toLowerCase();
@@ -59,4 +63,4 @@ function closeGame(game, session, getApi=win32) {
     return native.request(candidates[0].hwnd,session.pid);
   } catch { return false; }
 }
-module.exports = {visiblePids,closeGame};
+module.exports = {visiblePids,processImage,closeGame};

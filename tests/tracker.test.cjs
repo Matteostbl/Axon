@@ -119,3 +119,45 @@ test('Riot does not clear a TFT launch or steal its match',()=>{
   snap('League of Legends','LeagueClient');
   assert.equal(t.getState().activeGameId,'tft');
 });
+
+function taskList(t, rows, visible = true) {
+  const csv = rows.map(([name,pid]) => '"' + name + '","' + pid + '","Console","1","42 K"').join('\r\n');
+  t.handleTaskList(csv, () => visible ? new Set(rows.map(r => r[1])) : null,
+    pid => rows.find(r => r[1] === pid)[2] || '');
+}
+test('direct launches of installed games do not require a launch event or a readable image path',()=>{
+  const {t}=setup();
+  t.syncGames([
+    {id:'sw',title:'STAR WARS - Galactic Racer', executablePath:'Launcher.exe'},
+    {id:'tft',title:'Teamfight Tactics',executablePath:'TFTClient.exe'},
+    {id:'lol',title:'League of Legends'},
+    {id:'fc',title:'EA SPORTS FC 27'},
+  ]);
+  taskList(t,[['Launcher.exe',51],['TFTClient.exe',52]],false);
+  assert.equal(t.activeSessions.size,0);
+  taskList(t,[['SWGR-Win64-Shipping.exe',53],['TFTClient-Win64-Shipping.exe',54],['FC27_Trial.exe',55]],false);
+  assert.deepEqual([...t.activeSessions.keys()],['sw','tft','fc']);
+  taskList(t,[['TFTClient.exe',52]]);
+  taskList(t,[['TFTClient.exe',52]]);
+  assert.equal(t.activeSessions.size,0);
+});
+test('visible manual games use their exact path and nested game binaries, never sibling helpers',()=>{
+  const {t}=setup();
+  t.syncGames([
+    {id:'one',source:'manual',executablePath:'C:/Games/One/Game.exe'},
+    {id:'two',source:'manual',executablePath:'C:/Games/Two/Game.exe'}
+  ]);
+  taskList(t,[['Game.exe',61,'C:/Games/TwoMore/Game.exe'],['CrashReportClient.exe',62,'C:/Games/One/bin/CrashReportClient.exe']]);
+  assert.equal(t.activeSessions.size,0);
+  taskList(t,[['Game.exe',63,'C:/Games/Two/Game.exe'],['Actual.exe',64,'C:/Games/One/bin/Actual.exe']]);
+  assert.deepEqual([...t.activeSessions.keys()],['one','two']);
+  assert.equal(t.activeSessions.get('one').pid,64);
+  assert.equal(t.activeSessions.get('two').pid,63);
+});
+test('same-name games from different folders never produce an unsafe stop target',()=>{
+  const {t}=setup();
+  t.syncGames([{id:'one',executablePath:'C:/Games/One/Game.exe'}]);
+  taskList(t,[['Game.exe',71,'C:/Games/Other/Game.exe'],['Game.exe',72,'C:/Games/One/Game.exe']]);
+  assert.equal(t.activeSessions.get('one').pid,0);
+  assert.equal(t.closeAndStop('one'),false);
+});

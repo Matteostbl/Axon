@@ -566,6 +566,7 @@ export function App() {
         title: g.title,
         platform: g.platform,
         installed: g.installed,
+        source: g.source,
         installPath: g.installPath,
         executablePath: g.customExecutablePath || g.executablePath,
         customProcessName: g.customProcessName,

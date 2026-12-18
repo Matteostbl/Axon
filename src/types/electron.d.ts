@@ -522,6 +522,7 @@ export interface KomaNativeWindowBridge {
   }) => Promise<{ ok: boolean; url: string }>;
   trackerSyncGames: (
     games: Array<{
+      source?: Game['source'];
       id: string;
       title: string;
       platform: Platform;
